@@ -51,5 +51,6 @@ Before switching from another publisher, check one scheduled post per platform w
 ## Development
 
 - `just fmt` formats TypeScript, JavaScript, and CSS. `just check` type-checks and runs the Bun tests, including the CLI-to-worker path with FFmpeg.
+- To exercise the native build after `just release`, run `SHUCLIPS_TEST_BINARY="$PWD/dist/shuclips-darwin-arm64/shuclips" bun test test/workflow.test.ts` on macOS ARM64. On Linux ARM64, use the `shuclips-linux-arm64` directory instead.
 - `bun run migrations` generates a new Drizzle migration after changing the schema. The server applies pending migrations at startup.
 - `src/domain` owns clip approval and scheduling rules, `src/jobs` owns leases and publication state, and `src/platforms` owns provider-specific protocol behavior.

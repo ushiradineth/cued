@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { appendFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -11,7 +11,7 @@ import { localDateTime } from "../src/domain/time";
 import { AccountVault } from "../src/jobs/accounts";
 import { Publisher } from "../src/jobs/publisher";
 import { signedPath } from "../src/media/links";
-import { MediaStore } from "../src/media/store";
+import { CHUNK_SIZE, MediaStore, sha256 } from "../src/media/store";
 import { PlatformError, type Adapter } from "../src/platforms/types";
 import { capture, probe } from "../src/render/video";
 import { createApp, createPublicMedia } from "../src/web/app";
@@ -94,19 +94,53 @@ test("real CLI, HTTP and ffmpeg: ingest, review, re-render and dispatch pinned e
       "aac",
       clipFile,
     ]);
-    const run = (entry: string, args: string[] = []) =>
-      Bun.spawn([process.execPath, entry, ...args], {
-        env: {
-          ...process.env,
-          SHUCLIPS_URL: http.url.origin,
-          SHUCLIPS_API_TOKEN: config.apiToken,
-          SHUCLIPS_WORKER_TOKEN: config.workerToken,
-          SHUCLIPS_WORKER_TMP: dir,
+    // A free MP4 box forces multiple HTTP chunks without making the render longer.
+    const padding = Buffer.alloc(CHUNK_SIZE * 2);
+    padding.writeUInt32BE(padding.length, 0);
+    padding.write("free", 4, "ascii");
+    await appendFile(clipFile, padding);
+    const digest = await sha256(clipFile);
+    const input = Bun.file(clipFile);
+    const started = await api("/uploads", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "test-gameplay.mp4",
+        size: input.size,
+        fingerprint: digest,
+      }),
+    });
+    expect(started.status).toBe(201);
+    const { id: uploadId } = z
+      .object({ id: z.uuid() })
+      .parse(await started.json());
+    const partialSize = CHUNK_SIZE / 2;
+    const partialUpload = await api(`/uploads/${uploadId}`, {
+      method: "PUT",
+      headers: { "Upload-Offset": "0" },
+      body: await input.slice(0, partialSize).arrayBuffer(),
+    });
+    expect(await partialUpload.json()).toEqual({ offset: partialSize });
+
+    const binary = Bun.env.SHUCLIPS_TEST_BINARY;
+    const run = (command: "ctl" | "worker", args: string[] = []) =>
+      Bun.spawn(
+        binary
+          ? [binary, command, ...args]
+          : [process.execPath, `src/bin/${command}.ts`, ...args],
+        {
+          env: {
+            ...process.env,
+            SHUCLIPS_URL: http.url.origin,
+            SHUCLIPS_API_TOKEN: config.apiToken,
+            SHUCLIPS_WORKER_TOKEN: config.workerToken,
+            SHUCLIPS_WORKER_TMP: dir,
+          },
+          stdout: "pipe",
+          stderr: "pipe",
         },
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-    const added = run("src/bin/ctl.ts", ["add", clipFile]);
+      );
+    const added = run("ctl", ["add", clipFile]);
     if ((await added.exited) !== 0)
       throw new Error(await new Response(added.stderr).text());
     const clips = z
@@ -114,17 +148,19 @@ test("real CLI, HTTP and ffmpeg: ingest, review, re-render and dispatch pinned e
       .parse(await (await api("/api/clips")).json());
     expect(clips).toHaveLength(1);
     const id = clips[0].id;
+    expect(id).toBe(uploadId);
+    expect(getClip(db, id).sha256).toBe(digest);
     expect((await api(`/clips/${id}`)).status).toBe(200);
     expect((await api("/calendar")).status).toBe(200);
     expect((await api("/system")).status).toBe(200);
-    const retryUpload = run("src/bin/ctl.ts", ["add", clipFile]);
+    const retryUpload = run("ctl", ["add", clipFile]);
     expect(await retryUpload.exited).not.toBe(0);
     expect(await new Response(retryUpload.stderr).text()).toContain(
       "Duplicate",
     );
 
     // Drive the same render worker binary and HTTP lease protocol used on the Mac.
-    renderer = run("src/bin/worker.ts");
+    renderer = run("worker");
     const ready = async (version: number) => {
       for (let i = 0; i < 150; i++) {
         const r = currentRender(db, getClip(db, id));

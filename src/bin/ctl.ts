@@ -174,17 +174,20 @@ async function add(client: ReturnType<typeof makeClient>, path: string) {
     "Invalid upload initialization response.",
   );
   if (state.offset > size) fail("Server upload offset exceeds file size.");
-  const file = Bun.file(path);
   const url = `/uploads/${encodeURIComponent(state.id)}`;
   for (let offset = state.offset; offset < size;) {
     const end = Math.min(offset + state.chunkSize, size);
+    // Compiled Bun's fetch can send past the end of a file-backed slice.
+    const body = await Bun.file(path).slice(offset, end).arrayBuffer();
+    if (body.byteLength !== end - offset)
+      fail(`${path}: file size changed during upload.`);
     const response = await client.request(url, {
       method: "PUT",
       headers: {
         "Upload-Offset": String(offset),
         "Content-Type": "application/octet-stream",
       },
-      body: file.slice(offset, end),
+      body,
     });
     let next: number | undefined;
     if (response.headers.get("Content-Type")?.startsWith("application/json")) {
