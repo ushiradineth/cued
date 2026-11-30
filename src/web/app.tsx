@@ -100,7 +100,7 @@ export function createApp(
 
   app.use("*", async (c, next) => {
     c.header("Cache-Control", "private, no-store");
-    c.header("Referrer-Policy", "no-referrer");
+    c.header("Referrer-Policy", "same-origin");
     c.header("X-Content-Type-Options", "nosniff");
     c.header(
       "Content-Security-Policy",
