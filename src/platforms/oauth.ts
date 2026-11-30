@@ -1,19 +1,20 @@
 import { z } from "zod";
 import { bearer, id, read, remote, requireOk } from "./http";
 import { graph } from "./instagram";
-import { PlatformError, type Account, type Platform } from "./types";
+import { PlatformError, type Account, type RefreshableAccount } from "./types";
 
-export type Credentials = { clientId: string; clientSecret: string };
+type AppCredentials = { clientId: string; clientSecret: string };
+type RefreshableClient = AppCredentials & { platform: "youtube" | "tiktok" };
+export type OAuthClient =
+  | RefreshableClient
+  | (AppCredentials & { platform: "instagram"; configId: string });
 
 const youtubeScopes = [
   "https://www.googleapis.com/auth/youtube.upload",
   "https://www.googleapis.com/auth/youtube.readonly",
 ];
 const tiktokScopes = ["user.info.basic", "video.publish"];
-const instagramScopes = [
-  "instagram_business_basic",
-  "instagram_business_content_publish",
-];
+const instagramScopes = ["instagram_basic", "instagram_content_publish"];
 const string = z.string().min(1);
 const lifetime = z
   .number()
@@ -28,33 +29,29 @@ const token = z.object({
   scope: scopesField.optional(),
 });
 const tiktokToken = token.extend({ open_id: id.optional() });
-const instagramGrant = z.object({
-  access_token: string,
-  permissions: scopesField.optional(),
+const instagramGrant = token.pick({ access_token: true, scope: true }).extend({
+  expires_in: lifetime.or(z.literal(0)).optional(),
 });
-const instagramShort = z.union([
-  instagramGrant,
-  z
-    .object({ data: z.tuple([instagramGrant]) })
-    .transform(({ data }) => data[0]),
-]);
-const instagramProfile = z.object({ user_id: id, username: string });
+const instagramBusiness = z.object({ client_business_id: id });
+const assignedInstagramAccounts = z.object({
+  data: z.array(z.object({ id, username: string })),
+  paging: z.object({ next: string.optional() }).optional(),
+});
 const channels = z.object({
   items: z.array(z.object({ id, snippet: z.object({ title: string }) })),
 });
 
 export function authorizationUrl(
-  platform: Platform,
-  credentials: Credentials,
+  client: OAuthClient,
   redirectUri: string,
   state: string,
 ): string {
   const common = { redirect_uri: redirectUri, response_type: "code", state };
-  switch (platform) {
+  switch (client.platform) {
     case "youtube":
       return withQuery("https://accounts.google.com/o/oauth2/v2/auth", {
         ...common,
-        client_id: credentials.clientId,
+        client_id: client.clientId,
         scope: youtubeScopes.join(" "),
         access_type: "offline",
         prompt: "consent",
@@ -62,16 +59,15 @@ export function authorizationUrl(
     case "tiktok":
       return withQuery("https://www.tiktok.com/v2/auth/authorize/", {
         ...common,
-        client_key: credentials.clientId,
+        client_key: client.clientId,
         scope: tiktokScopes.join(","),
       }).href;
     case "instagram":
-      return withQuery("https://www.instagram.com/oauth/authorize", {
+      return withQuery("https://www.facebook.com/dialog/oauth", {
         ...common,
-        client_id: credentials.clientId,
-        scope: instagramScopes.join(","),
-        enable_fb_login: "0",
-        force_authentication: "1",
+        client_id: client.clientId,
+        config_id: client.configId,
+        prompt: "login",
       }).href;
   }
 }
@@ -98,22 +94,25 @@ async function call<T>(
   return read(response, schema, stage);
 }
 
+function grantedScopes(
+  scope: z.infer<typeof scopesField> | undefined,
+  fallback: string[],
+) {
+  return typeof scope === "string"
+    ? scope.split(/[\s,]+/).filter(Boolean)
+    : (scope ?? fallback);
+}
+
 function accountFromToken(
   result: z.infer<typeof token>,
-  previous: Pick<Account, "id" | "name" | "refreshToken" | "scopes">,
-): Account {
-  const scope = result.scope;
+  previous: Pick<RefreshableAccount, "id" | "name" | "refreshToken" | "scopes">,
+): RefreshableAccount {
   const refreshToken = result.refresh_token ?? previous.refreshToken;
   return {
     id: previous.id,
     accessToken: result.access_token,
     expiresAt: Date.now() + result.expires_in * 1000,
-    scopes:
-      scope === undefined
-        ? previous.scopes
-        : typeof scope === "string"
-          ? scope.split(/[\s,]+/).filter(Boolean)
-          : scope,
+    scopes: grantedScopes(result.scope, previous.scopes),
     ...(refreshToken === undefined ? {} : { refreshToken }),
     ...(previous.name === undefined ? {} : { name: previous.name }),
   };
@@ -123,24 +122,23 @@ const googleToken = "https://oauth2.googleapis.com/token";
 const tikToken = "https://open.tiktokapis.com/v2/oauth/token/";
 
 export async function exchange(
-  platform: Platform,
-  credentials: Credentials,
+  client: OAuthClient,
   redirectUri: string,
   code: string,
   request: typeof fetch = fetch,
 ): Promise<Account> {
-  const common = {
-    grant_type: "authorization_code",
+  const grant = {
     redirect_uri: redirectUri,
     code,
-    client_secret: credentials.clientSecret,
+    client_secret: client.clientSecret,
   };
-  switch (platform) {
+  const common = { ...grant, grant_type: "authorization_code" };
+  switch (client.platform) {
     case "youtube": {
       const result = await call(
         request,
         googleToken,
-        form({ ...common, client_id: credentials.clientId }),
+        form({ ...common, client_id: client.clientId }),
         token,
         "YouTube token exchange",
       );
@@ -174,7 +172,7 @@ export async function exchange(
       const result = await call(
         request,
         tikToken,
-        form({ ...common, client_key: credentials.clientId }),
+        form({ ...common, client_key: client.clientId }),
         tiktokToken,
         "TikTok token exchange",
       );
@@ -186,79 +184,87 @@ export async function exchange(
       });
     }
     case "instagram": {
-      const short = await call(
-        request,
-        "https://api.instagram.com/oauth/access_token",
-        form({ ...common, client_id: credentials.clientId }),
-        instagramShort,
-        "Instagram token exchange",
-      );
-      const url = withQuery("https://graph.instagram.com/access_token", {
-        grant_type: "ig_exchange_token",
-        client_secret: credentials.clientSecret,
-        access_token: short.access_token,
-      });
+      // Meta requires GET for this exchange. Keep the query string out of diagnostics.
       const result = await call(
         request,
-        url,
+        withQuery(`${graph}oauth/access_token`, {
+          ...grant,
+          client_id: client.clientId,
+        }),
         {},
-        token,
-        "Instagram long-lived token exchange",
+        instagramGrant,
+        "Instagram Unified Login token exchange",
       );
-      const profile = await call(
+      const scopes = grantedScopes(result.scope, []);
+      if (
+        result.scope !== undefined &&
+        !instagramScopes.every((scope) => scopes.includes(scope))
+      ) {
+        throw new PlatformError(
+          "Grant Instagram profile and content publishing permissions in Unified Login.",
+        );
+      }
+      const headers = bearer(result.access_token);
+      const expiresAt = result.expires_in
+        ? Date.now() + result.expires_in * 1000
+        : null;
+      const business = await call(
         request,
-        withQuery(`${graph}me`, { fields: "user_id,username" }),
-        { headers: bearer(result.access_token) },
-        instagramProfile,
-        "Instagram account lookup",
+        withQuery(`${graph}me`, { fields: "client_business_id" }),
+        { headers },
+        instagramBusiness,
+        "Instagram business portfolio lookup",
       );
-      const longLived =
-        short.permissions === undefined || result.scope !== undefined
-          ? result
-          : { ...result, scope: short.permissions };
-      return accountFromToken(longLived, {
-        id: profile.user_id,
+      const accounts = await call(
+        request,
+        withQuery(`${graph}me/assigned_instagram_accounts`, {
+          fields: "id,username",
+          limit: "2",
+        }),
+        { headers },
+        assignedInstagramAccounts,
+        "Assigned Instagram accounts lookup",
+      );
+      const [profile] = accounts.data;
+      if (!profile || accounts.data.length !== 1 || accounts.paging?.next)
+        throw new PlatformError(
+          "Reconnect and share exactly one Instagram professional account.",
+        );
+      return {
+        id: profile.id,
         name: profile.username,
-        scopes: instagramScopes,
-      });
+        accessToken: result.access_token,
+        expiresAt,
+        scopes,
+        instagram: {
+          appId: client.clientId,
+          configId: client.configId,
+          businessId: business.client_business_id,
+        },
+      };
     }
   }
 }
 
 export async function refresh(
-  platform: Platform,
-  credentials: Credentials,
-  account: Account,
+  client: RefreshableClient,
+  account: RefreshableAccount,
   request: typeof fetch = fetch,
-): Promise<Account> {
-  if (platform === "instagram") {
-    const url = withQuery("https://graph.instagram.com/refresh_access_token", {
-      grant_type: "ig_refresh_token",
-      access_token: account.accessToken,
-    });
-    const result = await call(
-      request,
-      url,
-      {},
-      token,
-      "Instagram token refresh",
-    );
-    return accountFromToken(result, account);
-  }
+): Promise<RefreshableAccount> {
   if (!account.refreshToken)
     throw new PlatformError(
       "Reconnect this account to refresh its access token.",
     );
   const common = {
     grant_type: "refresh_token",
-    client_secret: credentials.clientSecret,
+    client_secret: client.clientSecret,
     refresh_token: account.refreshToken,
   };
-  if (platform === "youtube") {
+  if (client.platform === "youtube") {
     const result = await call(
       request,
       googleToken,
-      form({ ...common, client_id: credentials.clientId }),
+      form({ ...common, client_id: client.clientId }),
       token,
       "YouTube token refresh",
     );
@@ -267,7 +273,7 @@ export async function refresh(
   const result = await call(
     request,
     tikToken,
-    form({ ...common, client_key: credentials.clientId }),
+    form({ ...common, client_key: client.clientId }),
     tiktokToken,
     "TikTok token refresh",
   );

@@ -8,20 +8,43 @@ import { Problem } from "../domain/errors";
 import { authorizationUrl, exchange, refresh } from "../platforms/oauth";
 import type { Account, Platform } from "../platforms/types";
 
-const accountSchema = z.object({
+const identity = z.object({
   id: z.string().min(1),
   accessToken: z.string().min(1),
-  refreshToken: z.string().optional(),
-  expiresAt: z.number().finite(),
   scopes: z.array(z.string()),
   name: z.string().optional(),
 });
+const timestamp = z.number().finite();
+const accountSchema = z.union([
+  identity.extend({
+    refreshToken: z.string().optional(),
+    expiresAt: timestamp,
+    instagram: z.undefined().optional(),
+  }),
+  identity.extend({
+    expiresAt: timestamp.nullable(),
+    instagram: z.object({
+      appId: z.string().min(1),
+      configId: z.string().min(1),
+      businessId: z.string().min(1),
+    }),
+  }),
+]);
+
+export function instagramGrantExpired(account: Account | null) {
+  return (
+    !!account?.instagram &&
+    account.expiresAt !== null &&
+    account.expiresAt <= Date.now()
+  );
+}
 
 export class AccountVault {
   private refreshes = new Map<Platform, Promise<Account>>();
   constructor(
     private db: Db,
     private config: Config,
+    private request: typeof fetch = fetch,
   ) {}
 
   store(platform: Platform, account: Account) {
@@ -59,7 +82,7 @@ export class AccountVault {
     );
     cipher.setAAD(Buffer.from(platform));
     cipher.setAuthTag(bytes.subarray(12, 28));
-    return accountSchema.parse(
+    const account = accountSchema.parse(
       JSON.parse(
         Buffer.concat([
           cipher.update(bytes.subarray(28)),
@@ -67,10 +90,23 @@ export class AccountVault {
         ]).toString(),
       ),
     );
+    if (platform !== "instagram") return account.instagram ? null : account;
+    const client = this.config.credentials.instagram;
+    // An Instagram Login token or a grant for a previous app configuration cannot use Unified Login.
+    return client?.platform === "instagram" &&
+      account.instagram?.appId === client.clientId &&
+      account.instagram.configId === client.configId
+      ? account
+      : null;
   }
 
   private credentials(platform: Platform) {
     const credentials = this.config.credentials[platform];
+    if (!credentials && platform === "instagram")
+      throw new Problem(
+        "Configure the Meta app ID, app secret and Unified Login configuration ID first.",
+        409,
+      );
     if (!credentials)
       throw new Problem(`Configure the ${platform} developer app first.`, 409);
     return credentials;
@@ -89,16 +125,10 @@ export class AccountVault {
       .insert(oauthStates)
       .values({ platform, token, expiresAt: now + 10 * 60_000 })
       .run();
-    return authorizationUrl(
-      platform,
-      credentials,
-      this.callback(platform),
-      token,
-    );
+    return authorizationUrl(credentials, this.callback(platform), token);
   }
 
-  async finish(platform: Platform, state: string, code: string) {
-    const credentials = this.credentials(platform);
+  async finish(platform: Platform, state: string, code?: string) {
     const used = this.db
       .delete(oauthStates)
       .where(
@@ -115,31 +145,41 @@ export class AccountVault {
         "Sign-in state expired or was already used. Connect again.",
         403,
       );
-    const previous = this.get(platform);
+    if (code === undefined)
+      throw new Problem("The platform did not authorize the connection.");
+    const credentials = this.credentials(platform);
     const connected = await exchange(
-      platform,
       credentials,
       this.callback(platform),
       code,
+      this.request,
     );
-    if (previous?.id === connected.id && !connected.refreshToken)
-      connected.refreshToken = previous.refreshToken;
+    if (!connected.instagram && !connected.refreshToken) {
+      const previous = this.get(platform);
+      if (previous?.id === connected.id)
+        connected.refreshToken = previous.refreshToken;
+    }
     this.store(platform, connected);
   }
 
   async live(platform: Platform) {
     const account = this.get(platform);
     if (!account) throw new Problem(`Connect ${platform} first.`, 409);
-    const creds = this.credentials(platform);
-    // Refresh long-lived Instagram credentials while still valid; short-lived OAuth just before expiry.
-    if (
-      account.expiresAt - Date.now() >
-      (platform === "instagram" ? 7 * 86_400_000 : 120_000)
-    )
+    if (account.instagram) {
+      if (instagramGrantExpired(account))
+        throw new Problem(
+          "Instagram access expired. Reconnect Instagram in System.",
+          409,
+        );
       return account;
+    }
+    const creds = this.credentials(platform);
+    if (creds.platform === "instagram")
+      throw new Problem("Reconnect Instagram in System.", 409);
+    if (account.expiresAt - Date.now() > 120_000) return account;
     const inFlight = this.refreshes.get(platform);
     if (inFlight) return inFlight;
-    const rotating = refresh(platform, creds, account)
+    const rotating = refresh(creds, account, this.request)
       .then((next) => {
         const current = this.get(platform);
         if (current && current.accessToken !== account.accessToken)

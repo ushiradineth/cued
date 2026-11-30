@@ -15,15 +15,25 @@ The server starts uploading at the slot in `SHUCLIPS_TIME_ZONE`; platform proces
 
 ## Connect publishing accounts
 
-Register each exact callback URI with its developer app: `<private-origin>/oauth/youtube/callback`, `/oauth/tiktok/callback`, or `/oauth/instagram/callback`. Set each client ID and secret in the server environment, then use **System → Connect** in a browser that can reach the private origin. A loopback setup is suitable for rendering and local testing; providers may require HTTPS callbacks and verified domains.
+1. Register the exact callback URI in each developer console. Append `/oauth/youtube/callback`, `/oauth/tiktok/callback`, or `/oauth/instagram/callback` to your `SHUCLIPS_ORIGIN`. Do not use a redirect alias or the public media hostname. A loopback setup is suitable for local rendering and testing; providers may require HTTPS callbacks and domain verification.
+2. Set `SHUCLIPS_<PLATFORM>_CLIENT_ID` and `SHUCLIPS_<PLATFORM>_CLIENT_SECRET` in the protected server environment, where `<PLATFORM>` is `YOUTUBE`, `TIKTOK`, or `INSTAGRAM`. TikTok calls its client ID the client key. Restart the server or redeploy the container so it reads these values. Never share these secrets in chat or commit them.
+3. On a device that can reach the private origin, open **System** and click **Connect** for the account. Authorize with the account you want to publish from, then check that System shows it as connected. Resume publishing for your test posts before relying on the scheduler unattended. Instagram and TikTok also need a separate publicly reachable signed-media origin for automatic posting.
 
 | Platform | What to set up |
 |---|---|
 | YouTube | Enable YouTube Data API v3 and use OAuth scopes `youtube.upload` and `youtube.readonly`. Some unverified API projects can upload only privately. Check the resulting visibility before relying on it for public posts. |
 | TikTok | Use a developer app approved for your Direct Post use case, with Login Kit and `video.publish`. Verify the media domain or URL prefix for `PULL_FROM_URL`. Check the account, choose visibility, and consent before scheduling. [Unaudited posts are private](https://developers.tiktok.com/doc/content-sharing-guidelines), and private utilities for accounts you manage are ineligible under those guidelines. |
-| Instagram | Switch to a Creator or Business account. Configure Instagram Login and `instagram_business_basic` / `instagram_business_content_publish`. Instagram Login does not require a Facebook Page. Meta fetches the Reel via a signed URL. |
+| Instagram | Use a Creator or Business account and [Meta Unified Login](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/get-started) with `instagram_basic` and `instagram_content_publish`. Meta fetches the Reel via a signed URL. |
 
 If an account cannot auto-publish, **Mark for manual posting** pins the export for download. After posting it yourself, record its URL. Inbox delivery and privacy mismatches do not count as verified public posts.
+
+### Instagram Unified Login
+
+1. In the Meta App Dashboard, use an app owned by a business portfolio. Open **Manage messaging & content on Instagram → Customize → API setup with Unified login**. Create a configuration (or select one labeled **Instagram Login Compatible**) that issues a **Business Integration System User Access Token**. Keep `instagram_basic` and `instagram_content_publish` enabled.
+2. Set **Redirect URL** to your exact HTTPS `SHUCLIPS_ORIGIN` followed by `/oauth/instagram/callback`. In the protected server environment, set `SHUCLIPS_INSTAGRAM_CLIENT_ID` to the **Meta App ID**, `SHUCLIPS_INSTAGRAM_CLIENT_SECRET` to the **Meta App Secret**, and `SHUCLIPS_INSTAGRAM_CONFIG_ID` to the configuration's `config_id`. Use the Meta credentials, not the old Instagram App ID and secret. Restart or redeploy with those settings.
+3. Click **System → Connect Instagram** and share exactly one Instagram professional account. No Facebook Page is required. Legacy Instagram Login tokens don't carry over. Reconnect in System if a Unified Login grant expires or is revoked. A public media origin is needed to post Reels, not to connect the account.
+
+In Development mode, test with a Meta app role. To connect accounts outside the app's roles, Meta requires Live mode and Advanced Access through App Review.
 
 ## Use the CLI
 

@@ -283,6 +283,17 @@ test("Instagram persists the container, then publishes in a separate step and re
     "pending:instagram:publish:container123",
     "media:media123",
   ]);
+  const graph = "https://graph.facebook.com/v27.0/";
+  expect(calls.map((request) => [request.method, request.url])).toEqual([
+    ["POST", `${graph}account123/media`],
+    ["GET", `${graph}container123?fields=status_code`],
+    ["GET", `${graph}container123?fields=status_code`],
+    ["POST", `${graph}account123/media_publish`],
+    ["GET", `${graph}media123?fields=permalink`],
+  ]);
+  expect(
+    calls.every((r) => r.headers.get("Authorization") === "Bearer token123"),
+  ).toBe(true);
   done();
 });
 
@@ -307,23 +318,25 @@ test("Instagram never repeats a possible live publish even if container still sa
   done();
 });
 
-test("OAuth uses platform-specific endpoints and keeps or rotates refresh tokens correctly", async () => {
+test("YouTube and TikTok keep or rotate their refresh tokens", async () => {
   const credentials = { clientId: "key", clientSecret: "secret" };
   const redirect = "https://app.example/callback";
-  const platforms = ["youtube", "tiktok", "instagram"] as const;
+  const platforms = ["youtube", "tiktok"] as const;
   expect(
     platforms.map((p) =>
       new URL(
-        authorizationUrl(p, credentials, redirect, "one-time"),
+        authorizationUrl({ platform: p, ...credentials }, redirect, "one-time"),
       ).searchParams.get("state"),
     ),
-  ).toEqual(["one-time", "one-time", "one-time"]);
+  ).toEqual(["one-time", "one-time"]);
   expect(
     platforms.every(
       (p) =>
-        !authorizationUrl(p, credentials, redirect, "one-time").includes(
-          "secret",
-        ),
+        !authorizationUrl(
+          { platform: p, ...credentials },
+          redirect,
+          "one-time",
+        ).includes("secret"),
     ),
   ).toBe(true);
   const response = { access_token: "access", expires_in: 3600 };
@@ -351,66 +364,129 @@ test("OAuth uses platform-specific endpoints and keeps or rotates refresh tokens
       });
     },
     () => json({ ...response, open_id: "creator", refresh_token: "new" }),
-    () =>
-      json({
-        access_token: "short",
-        permissions: ["instagram_business_basic"],
-      }),
-    (r) => {
-      expect(new URL(r.url).searchParams.get("grant_type")).toBe(
-        "ig_exchange_token",
-      );
-      return json({ ...response, access_token: "long" });
-    },
-    () => json({ user_id: "professional123", username: "creator" }),
-    (r) => {
-      expect(new URL(r.url).searchParams.get("access_token")).toBe("long");
-      expect(new URL(r.url).searchParams.get("grant_type")).toBe(
-        "ig_refresh_token",
-      );
-      return json({ ...response, access_token: "refreshed" });
-    },
   );
-  const youtube = await exchange(
-    "youtube",
-    credentials,
-    redirect,
-    "code",
-    fetchMock,
-  );
+  const youtubeClient = { platform: "youtube" as const, ...credentials };
+  const tiktokClient = { platform: "tiktok" as const, ...credentials };
+  const youtube = await exchange(youtubeClient, redirect, "code", fetchMock);
   expect(youtube).toMatchObject({ id: "channel", name: "Channel" });
+  if (youtube.instagram) throw new Error("Expected a YouTube grant.");
   expect(youtube.expiresAt).toBeGreaterThan(Date.now() + 3_000_000);
-  expect(
-    (await refresh("youtube", credentials, youtube, fetchMock)).refreshToken,
-  ).toBe("google-refresh");
-  const tiktok = await exchange(
-    "tiktok",
-    credentials,
-    redirect,
-    "code",
-    fetchMock,
+  expect((await refresh(youtubeClient, youtube, fetchMock)).refreshToken).toBe(
+    "google-refresh",
   );
-  expect(await refresh("tiktok", credentials, tiktok, fetchMock)).toMatchObject(
-    {
-      id: "creator",
-      refreshToken: "new",
-      scopes: ["user.info.basic", "video.publish"],
-    },
-  );
-  const instagram = await exchange(
-    "instagram",
-    credentials,
-    redirect,
-    "code",
-    fetchMock,
-  );
-  expect(
-    await refresh("instagram", credentials, instagram, fetchMock),
-  ).toMatchObject({
-    id: "professional123",
-    name: "creator",
-    accessToken: "refreshed",
-    scopes: ["instagram_business_basic"],
+  const tiktok = await exchange(tiktokClient, redirect, "code", fetchMock);
+  if (tiktok.instagram) throw new Error("Expected a TikTok grant.");
+  expect(await refresh(tiktokClient, tiktok, fetchMock)).toMatchObject({
+    id: "creator",
+    refreshToken: "new",
+    scopes: ["user.info.basic", "video.publish"],
   });
   done();
+});
+
+const instagramClient = {
+  platform: "instagram" as const,
+  clientId: "12345",
+  clientSecret: "fixture-secret",
+  configId: "67890",
+};
+const instagramCallback = "https://clips.example/oauth/instagram/callback";
+
+test("Unified Login uses a Meta configuration and binds the token to the assigned Instagram account", async () => {
+  const client = instagramClient;
+  const redirect = instagramCallback;
+  const dialog = new URL(authorizationUrl(client, redirect, "one-time"));
+  expect(dialog.origin + dialog.pathname).toBe(
+    "https://www.facebook.com/dialog/oauth",
+  );
+  expect(dialog.searchParams.get("client_id")).toBe(client.clientId);
+  expect(dialog.searchParams.get("config_id")).toBe(client.configId);
+  expect(dialog.searchParams.get("redirect_uri")).toBe(redirect);
+  expect(dialog.searchParams.get("state")).toBe("one-time");
+  expect(dialog.searchParams.get("response_type")).toBe("code");
+  expect(dialog.searchParams.get("prompt")).toBe("login");
+  expect(dialog.searchParams.has("scope")).toBe(false);
+  expect(dialog.href).not.toContain(client.clientSecret);
+
+  const { fetchMock, done } = fixture(
+    (request) => {
+      const url = new URL(request.url);
+      expect(url.origin + url.pathname).toBe(
+        "https://graph.facebook.com/v27.0/oauth/access_token",
+      );
+      expect(request.method).toBe("GET");
+      expect(Object.fromEntries(url.searchParams)).toEqual({
+        client_id: client.clientId,
+        client_secret: client.clientSecret,
+        redirect_uri: redirect,
+        code: "one-use-code",
+      });
+      return json({ access_token: "business-token", token_type: "bearer" });
+    },
+    (request) => {
+      expect(request.url).toBe(
+        "https://graph.facebook.com/v27.0/me?fields=client_business_id",
+      );
+      expect(request.headers.get("authorization")).toBe(
+        "Bearer business-token",
+      );
+      return json({ id: "777", client_business_id: "666" });
+    },
+    (request) => {
+      const url = new URL(request.url);
+      expect(url.origin + url.pathname).toBe(
+        "https://graph.facebook.com/v27.0/me/assigned_instagram_accounts",
+      );
+      expect(url.searchParams.get("fields")).toBe("id,username");
+      expect(request.headers.get("authorization")).toBe(
+        "Bearer business-token",
+      );
+      return json({ data: [{ id: "555", username: "creator" }] });
+    },
+  );
+  expect(await exchange(client, redirect, "one-use-code", fetchMock)).toEqual({
+    id: "555",
+    name: "creator",
+    accessToken: "business-token",
+    expiresAt: null,
+    scopes: [],
+    instagram: {
+      appId: client.clientId,
+      configId: client.configId,
+      businessId: "666",
+    },
+  });
+  done();
+});
+
+const profile = { id: "555", username: "creator" };
+
+test.each([
+  { data: [] },
+  { data: [profile, { id: "444", username: "second" }] },
+  { data: [profile], paging: { next: "https://graph.facebook.com/next" } },
+])(
+  "Unified Login refuses to guess which Instagram account to use (%j)",
+  async (assigned) => {
+    const { fetchMock, calls, done } = fixture(
+      () => json({ access_token: "business-token" }),
+      () => json({ client_business_id: "666" }),
+      () => json(assigned),
+    );
+    await expect(
+      exchange(instagramClient, instagramCallback, "code", fetchMock),
+    ).rejects.toThrow("share exactly one Instagram professional account");
+    expect(calls).toHaveLength(3);
+    done();
+  },
+);
+
+test("Unified Login rejects a reported grant without Instagram publishing permission", async () => {
+  const { fetchMock, calls } = fixture(() =>
+    json({ access_token: "business-token", scope: "instagram_basic" }),
+  );
+  await expect(
+    exchange(instagramClient, instagramCallback, "code", fetchMock),
+  ).rejects.toThrow("content publishing permissions");
+  expect(calls).toHaveLength(1);
 });

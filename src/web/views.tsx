@@ -76,8 +76,9 @@ export type SystemProps = {
     platform: Platform;
     configured: boolean;
     connected: boolean;
+    expired: boolean;
     name?: string;
-    expiresAt?: number;
+    expiresAt?: number | null;
     today: number;
   }[];
   worker: { name: string; seenAt: number } | null;
@@ -1109,20 +1110,24 @@ export function SystemPage({
                 <tr key={account.platform}>
                   <th scope="row">{platformNames[account.platform]}</th>
                   <td>
-                    {account.connected
-                      ? "Connected"
-                      : account.configured
-                        ? "Not connected"
-                        : "Not configured"}
+                    {account.expired
+                      ? "Expired"
+                      : account.connected
+                        ? "Connected"
+                        : account.configured
+                          ? "Not connected"
+                          : "Not configured"}
                   </td>
                   <td>{account.name || "—"}</td>
                   <td class="num nowrap">
-                    {account.expiresAt ? (
+                    {account.expiresAt != null ? (
                       <time
                         datetime={new Date(account.expiresAt).toISOString()}
                       >
                         {local(account.expiresAt, timeZone).replace("T", " ")}
                       </time>
+                    ) : account.expiresAt === null ? (
+                      "Not reported"
                     ) : (
                       "—"
                     )}
@@ -1135,10 +1140,17 @@ export function SystemPage({
                         action={`/oauth/${account.platform}/start`}
                       >
                         <button type="submit">
-                          {account.connected ? "Reconnect" : "Connect"}{" "}
+                          {account.connected || account.expired
+                            ? "Reconnect"
+                            : "Connect"}{" "}
                           {platformNames[account.platform]}
                         </button>
                       </form>
+                    ) : account.platform === "instagram" ? (
+                      <span class="muted">
+                        Add Meta app credentials and a Unified Login
+                        configuration ID
+                      </span>
                     ) : (
                       "—"
                     )}

@@ -23,7 +23,7 @@ import {
 import { Problem } from "../domain/errors";
 import { getPost, Posts, postViews } from "../domain/posts";
 import { localDate, localToMillis, plusDays, weekOf } from "../domain/time";
-import { AccountVault } from "../jobs/accounts";
+import { AccountVault, instagramGrantExpired } from "../jobs/accounts";
 import { linksActive, safeMessage } from "../jobs/publisher";
 import { purge } from "../jobs/purge";
 import { RenderJobs } from "../jobs/render";
@@ -32,6 +32,7 @@ import { verifyLink } from "../media/links";
 import { serveFile, type MediaStore } from "../media/store";
 import { bodyChunk, hashValue, initUpload, Uploads } from "../media/uploads";
 import { creatorInfo } from "../platforms/tiktok";
+import { PlatformError } from "../platforms/types";
 import {
   actionSchema,
   clipId,
@@ -153,6 +154,7 @@ export function createApp(
     return {
       accounts: platforms.map((platform) => {
         const account = vault.get(platform);
+        const expired = instagramGrantExpired(account);
         const today = db
           .select({ id: posts.id })
           .from(posts)
@@ -167,7 +169,8 @@ export function createApp(
         return {
           platform,
           configured: !!config.credentials[platform],
-          connected: !!account,
+          connected: !!account && !expired,
+          expired,
           name: account?.name,
           expiresAt: account?.expiresAt,
           today,
@@ -378,21 +381,22 @@ export function createApp(
     c.json({ url: vault.start(platformId.parse(c.req.param("platform"))) }),
   );
   app.get("/oauth/:platform/callback", async (c) => {
-    if (c.req.query("error"))
-      throw new Problem("The platform did not authorize the connection.");
+    c.header("Referrer-Policy", "no-referrer");
     const state = z
       .string()
       .regex(/^[A-Za-z0-9_-]{43}$/)
       .parse(c.req.query("state"));
-    const code = z.string().min(1).max(8192).parse(c.req.query("code"));
+    const code =
+      c.req.query("error") === undefined
+        ? z.string().min(1).max(8192).parse(c.req.query("code"))
+        : undefined;
+    const platform = platformId.parse(c.req.param("platform"));
     try {
-      await vault.finish(
-        platformId.parse(c.req.param("platform")),
-        state,
-        code,
-      );
+      await vault.finish(platform, state, code);
     } catch (error) {
       if (error instanceof Problem) throw error;
+      if (platform === "instagram" && error instanceof PlatformError)
+        throw new Problem(error.message, 409);
       throw new Problem(
         "The OAuth exchange failed. Check the redirect URI, app credentials and account permissions.",
         409,

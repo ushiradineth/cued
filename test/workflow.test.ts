@@ -30,6 +30,7 @@ test("real CLI, HTTP and ffmpeg: ingest, review, re-render and dispatch pinned e
     SHUCLIPS_YOUTUBE_CLIENT_SECRET: "fake-youtube",
     SHUCLIPS_INSTAGRAM_CLIENT_ID: "fake-instagram",
     SHUCLIPS_INSTAGRAM_CLIENT_SECRET: "fake-instagram",
+    SHUCLIPS_INSTAGRAM_CONFIG_ID: "12345",
     SHUCLIPS_TIKTOK_CLIENT_ID: "fake-tiktok",
     SHUCLIPS_TIKTOK_CLIENT_SECRET: "fake-tiktok",
   });
@@ -184,7 +185,7 @@ test("real CLI, HTTP and ffmpeg: ingest, review, re-render and dispatch pinned e
       Math.abs(exportInfo.duration - (await probe(clipFile)).duration),
     ).toBeLessThan(0.08);
 
-    for (const p of ["youtube", "tiktok", "instagram"] as const) {
+    for (const p of ["youtube", "tiktok"] as const) {
       vault.store(p, {
         id: p,
         accessToken: "fixture",
@@ -192,6 +193,17 @@ test("real CLI, HTTP and ffmpeg: ingest, review, re-render and dispatch pinned e
         scopes: [],
       });
     }
+    vault.store("instagram", {
+      id: "instagram",
+      accessToken: "fixture",
+      expiresAt: null,
+      scopes: ["instagram_basic", "instagram_content_publish"],
+      instagram: {
+        appId: "fake-instagram",
+        configId: "12345",
+        businessId: "67890",
+      },
+    });
     await action({ action: "approve", ids: [id] });
     await action({
       action: "caption",

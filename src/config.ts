@@ -3,7 +3,7 @@ import { z } from "zod";
 import { platforms } from "./db/schema";
 import { MiB } from "./media/store";
 import type { Platform } from "./platforms/types";
-import type { Credentials } from "./platforms/oauth";
+import type { OAuthClient } from "./platforms/oauth";
 
 function origin(name: string, raw: string, local = false) {
   const url = new URL(raw);
@@ -67,13 +67,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   const mediaKey = publicOrigin ? key("SHUCLIPS_LINK_KEY") : undefined;
   if (mediaKey?.equals(tokenKey))
     throw new Error("Use separate encryption and link keys.");
-  const credentials: Partial<Record<Platform, Credentials>> = {};
+  const credentials: Partial<Record<Platform, OAuthClient>> = {};
   for (const platform of platforms) {
     const prefix = `SHUCLIPS_${platform.toUpperCase()}`;
     const clientId = env[`${prefix}_CLIENT_ID`];
     const clientSecret = env[`${prefix}_CLIENT_SECRET`];
-    if (clientId && clientSecret)
-      credentials[platform] = { clientId, clientSecret };
+    if (platform === "instagram") {
+      const configId = env.SHUCLIPS_INSTAGRAM_CONFIG_ID?.trim();
+      if (clientId && clientSecret && configId)
+        credentials.instagram = { platform, clientId, clientSecret, configId };
+    } else if (clientId && clientSecret)
+      credentials[platform] = { platform, clientId, clientSecret };
     else if (clientId || clientSecret)
       throw new Error(
         `Set both ${prefix}_CLIENT_ID and ${prefix}_CLIENT_SECRET.`,

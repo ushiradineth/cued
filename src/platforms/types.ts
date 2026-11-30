@@ -8,14 +8,23 @@ export type Options = {
   shareToFeed?: boolean;
   consent?: boolean;
 };
-export type Account = {
+type AccountIdentity = {
   id: string;
   accessToken: string;
-  refreshToken?: string;
-  expiresAt: number;
   scopes: string[];
   name?: string;
 };
+export type RefreshableAccount = AccountIdentity & {
+  expiresAt: number;
+  refreshToken?: string;
+  instagram?: never;
+};
+export type InstagramAccount = AccountIdentity & {
+  expiresAt: number | null;
+  refreshToken?: never;
+  instagram: { appId: string; configId: string; businessId: string };
+};
+export type Account = RefreshableAccount | InstagramAccount;
 export type Delivery = {
   title: string;
   caption: string;

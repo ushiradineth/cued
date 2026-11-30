@@ -17,7 +17,7 @@ import {
   type Outcome,
 } from "./types";
 
-export const graph = "https://graph.instagram.com/v26.0/";
+export const graph = "https://graph.facebook.com/v27.0/";
 const resourceId = z.object({ id });
 const containerState = z.object({ status_code: z.string() });
 const media = z.object({ permalink: z.string().optional() });

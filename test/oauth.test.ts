@@ -1,0 +1,219 @@
+import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { eq } from "drizzle-orm";
+import { loadConfig } from "../src/config";
+import { openDb } from "../src/db/client";
+import { accounts, oauthStates } from "../src/db/schema";
+import { AccountVault } from "../src/jobs/accounts";
+import { MediaStore } from "../src/media/store";
+import type { InstagramAccount, Platform } from "../src/platforms/types";
+import { createApp } from "../src/web/app";
+
+const env = {
+  SHUCLIPS_API_TOKEN: "a".repeat(32),
+  SHUCLIPS_WORKER_TOKEN: "w".repeat(32),
+  SHUCLIPS_TOKEN_KEY: "11".repeat(32),
+  SHUCLIPS_ORIGIN: "https://clips.example",
+  SHUCLIPS_YOUTUBE_CLIENT_ID: "youtube-app",
+  SHUCLIPS_YOUTUBE_CLIENT_SECRET: "youtube-secret",
+  SHUCLIPS_TIKTOK_CLIENT_ID: "tiktok-app",
+  SHUCLIPS_TIKTOK_CLIENT_SECRET: "tiktok-secret",
+  SHUCLIPS_INSTAGRAM_CLIENT_ID: "12345",
+  SHUCLIPS_INSTAGRAM_CLIENT_SECRET: "meta-secret",
+};
+
+async function dashboard(
+  configId?: string,
+  replies: Record<string, object> = {},
+) {
+  const dir = await mkdtemp(join(tmpdir(), "shuclips-oauth-"));
+  const config = loadConfig({
+    ...env,
+    SHUCLIPS_DATA: dir,
+    SHUCLIPS_INSTAGRAM_CONFIG_ID: configId,
+  });
+  const db = openDb(":memory:");
+  const calls: string[] = [];
+  const request: typeof fetch = Object.assign(
+    async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(new Request(input, init).url);
+      const endpoint = url.origin + url.pathname;
+      calls.push(endpoint);
+      if (!Object.hasOwn(replies, endpoint))
+        throw new Error("Unscripted provider call");
+      return Response.json(replies[endpoint]);
+    },
+    { preconnect: () => {} },
+  );
+  const vault = new AccountVault(db, config, request);
+  const media = new MediaStore(config.media, config.minFree);
+  const { app } = createApp(db, config, media, vault);
+  const send = (path: string, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    headers.set("Authorization", `Basic ${btoa(`admin:${config.apiToken}`)}`);
+    return app.request(new URL(path, config.appOrigin), { ...init, headers });
+  };
+  const start = (platform: Platform) =>
+    send(`/oauth/${platform}/start`, {
+      method: "POST",
+      headers: { Origin: config.appOrigin },
+    });
+  const close = async () => {
+    db.$client.close();
+    await rm(dir, { recursive: true, force: true });
+  };
+  return { app, calls, close, config, db, send, start, vault };
+}
+
+test("Missing Unified Login configuration disables Instagram without disabling YouTube or TikTok", async () => {
+  const { calls, close, send, start } = await dashboard();
+  try {
+    const system = await send("/system");
+    expect(system.status).toBe(200);
+    const html = await system.text();
+    expect(html).toContain("Unified Login configuration ID");
+    expect(html).not.toContain("Connect Instagram");
+    expect((await start("instagram")).status).toBe(409);
+    for (const [platform, host] of [
+      ["youtube", "accounts.google.com"],
+      ["tiktok", "www.tiktok.com"],
+    ] as const) {
+      const response = await start(platform);
+      expect(response.status).toBe(303);
+      expect(new URL(response.headers.get("Location") ?? "").host).toBe(host);
+    }
+    expect(calls).toEqual([]);
+  } finally {
+    await close();
+  }
+});
+
+test("The private Instagram callback checks one-time state and stores only the assigned account", async () => {
+  const graph = "https://graph.facebook.com/v27.0/";
+  const token = "fixture-business-token";
+  const { app, calls, close, config, db, send, start, vault } = await dashboard(
+    "67890",
+    {
+      [`${graph}oauth/access_token`]: { access_token: token },
+      [`${graph}me`]: { client_business_id: "999" },
+      [`${graph}me/assigned_instagram_accounts`]: {
+        data: [{ id: "555", username: "fixture_creator" }],
+      },
+    },
+  );
+  try {
+    const begin = async () => {
+      const signin = await start("instagram");
+      expect(signin.status).toBe(303);
+      return (
+        new URL(signin.headers.get("Location") ?? "").searchParams.get(
+          "state",
+        ) ?? ""
+      );
+    };
+    const state = await begin();
+    const callback = (token: string, platform: Platform = "instagram") =>
+      `/oauth/${platform}/callback?${new URLSearchParams({ code: "fixture-code", state: token })}`;
+    const stale = await begin();
+    db.update(oauthStates)
+      .set({ expiresAt: Date.now() - 1 })
+      .where(eq(oauthStates.token, stale))
+      .run();
+    expect(
+      (await app.request(new URL(callback(state), config.appOrigin))).status,
+    ).toBe(401);
+    expect((await send(callback(state, "youtube"))).status).toBe(403);
+    expect((await send(callback(stale))).status).toBe(403);
+    expect((await send(callback("x".repeat(43)))).status).toBe(403);
+    const canceled = await begin();
+    const denial = await send(
+      `/oauth/instagram/callback?${new URLSearchParams({ error: "access_denied", state: canceled })}`,
+    );
+    expect(denial.status).toBe(400);
+    expect(await denial.text()).toContain("did not authorize");
+    expect((await send(callback(canceled))).status).toBe(403);
+    expect(calls).toEqual([]);
+
+    const connected = await send(callback(state));
+    expect(connected.status).toBe(303);
+    expect(connected.headers.get("Location")).toBe("/system");
+    expect((await send(callback(state))).status).toBe(403);
+    expect(calls).toEqual([
+      `${graph}oauth/access_token`,
+      `${graph}me`,
+      `${graph}me/assigned_instagram_accounts`,
+    ]);
+    expect(await vault.live("instagram")).toMatchObject({
+      id: "555",
+      accessToken: token,
+      expiresAt: null,
+      instagram: { businessId: "999" },
+    });
+    expect(JSON.stringify(db.select().from(accounts).all())).not.toContain(
+      token,
+    );
+    const html = await (await send("/system")).text();
+    expect(html).toContain("fixture_creator");
+    expect(html).toContain("Reconnect Instagram");
+    expect(html).toContain("Not reported");
+    expect(html).not.toContain(token);
+  } finally {
+    await close();
+  }
+});
+
+test("Instagram never refreshes legacy, mismatched or expired grants", async () => {
+  const { calls, close, send, vault } = await dashboard("67890");
+  try {
+    const legacy = {
+      id: "555",
+      accessToken: "legacy-token",
+      expiresAt: Date.now() + 100_000,
+      scopes: [
+        "instagram_business_basic",
+        "instagram_business_content_publish",
+      ],
+    };
+    vault.store("instagram", legacy);
+    expect(vault.get("instagram")).toBeNull();
+    await expect(vault.live("instagram")).rejects.toThrow(
+      "Connect instagram first",
+    );
+
+    const grant: InstagramAccount = {
+      id: "555",
+      accessToken: "unified-token",
+      expiresAt: Date.now() + 100_000,
+      scopes: [],
+      instagram: { appId: "12345", configId: "67890", businessId: "999" },
+    };
+    for (const change of [
+      { appId: "wrong-app" },
+      { configId: "wrong-config" },
+    ]) {
+      vault.store("instagram", {
+        ...grant,
+        instagram: { ...grant.instagram, ...change },
+      });
+      expect(vault.get("instagram")).toBeNull();
+      await expect(vault.live("instagram")).rejects.toThrow(
+        "Connect instagram first",
+      );
+    }
+
+    vault.store("instagram", grant);
+    expect(await vault.live("instagram")).toEqual(grant);
+    vault.store("instagram", { ...grant, expiresAt: Date.now() - 1 });
+    await expect(vault.live("instagram")).rejects.toThrow(
+      "Reconnect Instagram in System",
+    );
+    const html = await (await send("/system")).text();
+    expect(html).toContain("Expired");
+    expect(html).toContain("Reconnect Instagram");
+    expect(calls).toEqual([]);
+  } finally {
+    await close();
+  }
+});
