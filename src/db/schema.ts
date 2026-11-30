@@ -1,0 +1,156 @@
+import { sql } from "drizzle-orm";
+import {
+  index,
+  integer,
+  real,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
+
+export const platforms = ["youtube", "tiktok", "instagram"] as const;
+export const presets = ["crop", "blur_fit"] as const;
+export type Preset = (typeof presets)[number];
+
+export const clips = sqliteTable("clips", {
+  id: text().primaryKey(),
+  sha256: text().notNull().unique(),
+  originalName: text("original_name").notNull(),
+  duration: real().notNull(),
+  width: integer().notNull(),
+  height: integer().notNull(),
+  fps: real().notNull(),
+  preset: text({ enum: presets }).notNull().default("blur_fit"),
+  cropX: real("crop_x").notNull().default(0.5),
+  version: integer().notNull().default(1),
+  approvedVersion: integer("approved_version"),
+  rejectedAt: integer("rejected_at"),
+  originalPurgedAt: integer("original_purged_at"),
+  createdAt: integer("created_at").notNull(),
+});
+
+export const uploads = sqliteTable("uploads", {
+  id: text().primaryKey(),
+  name: text().notNull(),
+  size: integer().notNull(),
+  fingerprint: text().unique(),
+  updatedAt: integer("updated_at").notNull(),
+});
+
+export const renders = sqliteTable(
+  "renders",
+  {
+    id: text().primaryKey(),
+    clipId: text("clip_id")
+      .notNull()
+      .references(() => clips.id),
+    version: integer().notNull(),
+    preset: text({ enum: presets }).notNull(),
+    cropX: real("crop_x").notNull(),
+    status: text({ enum: ["queued", "rendering", "ready", "failed"] })
+      .notNull()
+      .default("queued"),
+    encoder: text(),
+    size: integer(),
+    sha256: text(),
+    failure: text(),
+    purgedAt: integer("purged_at"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [uniqueIndex("render_version").on(t.clipId, t.version)],
+);
+
+export const postStatuses = [
+  "draft",
+  "queued",
+  "uploading",
+  "processing",
+  "published",
+  "failed",
+  "needs_check",
+  "manual",
+  "cancelled",
+] as const;
+export const posts = sqliteTable(
+  "posts",
+  {
+    id: text().primaryKey(),
+    clipId: text("clip_id")
+      .notNull()
+      .references(() => clips.id),
+    platform: text({ enum: platforms }).notNull(),
+    title: text().notNull().default(""),
+    caption: text().notNull().default(""),
+    options: text().notNull().default("{}"),
+    renderId: text("render_id").references(() => renders.id),
+    scheduledAt: integer("scheduled_at"),
+    status: text({ enum: postStatuses }).notNull().default("draft"),
+    attempts: integer().notNull().default(0),
+    remoteRef: text("remote_ref"),
+    url: text(),
+    error: text(),
+    note: text(),
+    processingSince: integer("processing_since"),
+    publishedAt: integer("published_at"),
+    accountId: text("account_id"),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("post_platform").on(t.clipId, t.platform),
+    index("post_schedule").on(t.scheduledAt),
+  ],
+);
+
+export const jobs = sqliteTable(
+  "jobs",
+  {
+    id: text().primaryKey(),
+    kind: text({ enum: ["render", "publish"] }).notNull(),
+    refId: text("ref_id").notNull(),
+    notBefore: integer("not_before").notNull(),
+    leaseOwner: text("lease_owner"),
+    leaseToken: text("lease_token"),
+    leaseUntil: integer("lease_until"),
+  },
+  (t) => [
+    uniqueIndex("job_target").on(t.kind, t.refId),
+    index("job_due").on(t.kind, t.notBefore),
+  ],
+);
+
+export const attempts = sqliteTable(
+  "attempts",
+  {
+    id: integer().primaryKey({ autoIncrement: true }),
+    postId: text("post_id")
+      .notNull()
+      .references(() => posts.id),
+    at: integer().notNull(),
+    message: text().notNull(),
+  },
+  (t) => [index("post_attempt").on(t.postId, t.at)],
+);
+
+export const accounts = sqliteTable("accounts", {
+  platform: text({ enum: platforms }).primaryKey(),
+  sealed: text().notNull(),
+});
+
+export const oauthStates = sqliteTable("oauth_states", {
+  token: text().primaryKey(),
+  platform: text({ enum: platforms }).notNull(),
+  expiresAt: integer("expires_at").notNull(),
+});
+
+export const settings = sqliteTable("settings", {
+  key: text().primaryKey(),
+  value: text().notNull(),
+});
+
+export const workers = sqliteTable("workers", {
+  name: text().primaryKey(),
+  seenAt: integer("seen_at")
+    .notNull()
+    .default(sql`0`),
+});

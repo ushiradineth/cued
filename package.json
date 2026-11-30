@@ -1,0 +1,30 @@
+{
+  "name": "shuclips",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "bun": ">=1.3.13"
+  },
+  "scripts": {
+    "start": "bun src/bin/server.ts",
+    "worker": "bun src/bin/worker.ts",
+    "ctl": "bun src/bin/ctl.ts",
+    "typecheck": "tsc --noEmit",
+    "migrations": "drizzle-kit generate"
+  },
+  "dependencies": {
+    "@js-temporal/polyfill": "0.5.1",
+    "drizzle-orm": "0.45.4",
+    "hono": "4.13.23",
+    "htmx.org": "2.0.11",
+    "js-sha256": "0.11.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/bun": "1.3.13",
+    "drizzle-kit": "0.31.11",
+    "prettier": "3.10.1",
+    "typescript": "5.9.3"
+  }
+}
