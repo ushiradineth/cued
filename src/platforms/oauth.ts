@@ -79,7 +79,11 @@ function withQuery(base: string, params: Record<string, string>): URL {
 }
 
 function form(data: Record<string, string>): RequestInit {
-  return { method: "POST", body: new URLSearchParams(data) };
+  return {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(data),
+  };
 }
 
 async function call<T>(

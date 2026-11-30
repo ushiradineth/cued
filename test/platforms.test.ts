@@ -340,7 +340,7 @@ test("YouTube and TikTok keep or rotate their refresh tokens", async () => {
     ),
   ).toBe(true);
   const response = { access_token: "access", expires_in: 3600 };
-  const { fetchMock, done } = fixture(
+  const { fetchMock, calls, done } = fixture(
     async (r) => {
       expect(r.url).toBe("https://oauth2.googleapis.com/token");
       expect(new URLSearchParams(await r.text()).get("client_id")).toBe("key");
@@ -381,6 +381,14 @@ test("YouTube and TikTok keep or rotate their refresh tokens", async () => {
     refreshToken: "new",
     scopes: ["user.info.basic", "video.publish"],
   });
+  expect(
+    calls
+      .filter((r) => r.url === "https://open.tiktokapis.com/v2/oauth/token/")
+      .map((r) => r.headers.get("Content-Type")),
+  ).toEqual([
+    "application/x-www-form-urlencoded",
+    "application/x-www-form-urlencoded",
+  ]);
   done();
 });
 
