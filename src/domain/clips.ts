@@ -218,16 +218,22 @@ export function listClips(db: Db, filter = "") {
     .orderBy(desc(clips.createdAt), asc(clips.id))
     .all()
     .map((clip) => clipSummary(db, clip))
-    .filter(
-      (clip) =>
-        !filter ||
-        clip.status === filter ||
-        clip.renderStatus === filter ||
-        clip.posts.some((p) => p.status === filter) ||
-        `${clip.id} ${clip.originalName}`
-          .toLowerCase()
-          .includes(filter.toLowerCase()),
-    );
+    .filter((clip) => matchesClip(clip, filter));
+}
+
+export function matchesClip(
+  clip: ReturnType<typeof clipSummary>,
+  filter: string,
+) {
+  return (
+    !filter ||
+    clip.status === filter ||
+    clip.renderStatus === filter ||
+    clip.posts.some((p) => p.status === filter) ||
+    `${clip.id} ${clip.originalName}`
+      .toLowerCase()
+      .includes(filter.toLowerCase())
+  );
 }
 
 export function readyRender(db: Db, id: string) {

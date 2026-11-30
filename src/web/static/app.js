@@ -1,44 +1,68 @@
 "use strict";
 
+function queueBoxes(form) {
+  return [...form.elements].filter(
+    (input) => input instanceof HTMLInputElement && input.name === "id",
+  );
+}
+
 function initQueue() {
-  const form = document.querySelector("#queue-actions");
+  const queue = document.querySelector("#queue-results");
+  if (!queue) return;
+  const upload = queue.querySelector("[data-queue-upload]");
+  upload.hidden = false;
+  upload.setAttribute(
+    "aria-expanded",
+    String(!queue.querySelector("#queue-upload-panel").hidden),
+  );
+  document.querySelector("[data-queue-shortcuts]").hidden = false;
+  const form = queue.querySelector("#queue-actions");
   if (!form) return;
-  const master = form.querySelector("#queue-select-all");
-  const selected = form.querySelectorAll('input[name="id"]:checked');
-  const count = form.querySelectorAll('input[name="id"]').length;
+  const master = queue.querySelector("#queue-select-all");
+  const boxes = queueBoxes(form);
+  const selected = boxes.filter((box) => box.checked).length;
   master.hidden = false;
-  master.checked = selected.length === count;
-  master.indeterminate = selected.length > 0 && selected.length < count;
-  form.querySelector("[data-queue-shortcuts]").hidden = false;
+  master.checked = selected === boxes.length;
+  master.indeterminate = selected > 0 && selected < boxes.length;
+  form.hidden = selected === 0;
+  form.querySelector("#queue-selection").textContent = `${selected} selected`;
 }
 
 document.addEventListener("change", (event) => {
   const input = event.target;
   if (
     !(input instanceof HTMLInputElement) ||
-    input.form?.id !== "queue-actions"
+    !input.form?.matches("#queue-actions")
   )
     return;
   if (input.id === "queue-select-all") {
-    for (const box of input.form.querySelectorAll('input[name="id"]'))
-      box.checked = input.checked;
+    for (const box of queueBoxes(input.form)) box.checked = input.checked;
   }
-  if (input.form.querySelector('input[name="id"]:checked'))
-    input.form.querySelector("#queue-feedback").hidden = true;
+  if (queueBoxes(input.form).some((box) => box.checked))
+    document.querySelector("#queue-feedback").hidden = true;
   initQueue();
 });
 
 function queueSelection(form) {
-  if (form.querySelector('input[name="id"]:checked')) return true;
-  const feedback = form.querySelector("#queue-feedback");
+  if (queueBoxes(form).some((box) => box.checked)) return true;
+  const feedback = document.querySelector("#queue-feedback");
   feedback.hidden = false;
   feedback.textContent = "Select at least one clip.";
   return false;
 }
 
+document.addEventListener("click", (event) => {
+  const button = event.target.closest?.("[data-queue-upload]");
+  if (!button) return;
+  const panel = document.querySelector("#queue-upload-panel");
+  panel.hidden = !panel.hidden;
+  button.setAttribute("aria-expanded", String(!panel.hidden));
+  if (!panel.hidden) panel.querySelector('input[type="file"]').focus();
+});
+
 document.addEventListener("submit", (event) => {
   const form = event.target;
-  if (form.id === "queue-actions" && !queueSelection(form))
+  if (form.matches("#queue-actions") && !queueSelection(form))
     event.preventDefault();
   if (
     event.submitter?.matches("[data-confirm-publish]") &&
@@ -81,9 +105,9 @@ document.addEventListener("keydown", (event) => {
   }
   const form = queue.querySelector("#queue-actions");
   if (!form) return;
-  const rows = [...form.querySelectorAll("[data-queue-row]")];
+  const rows = [...queue.querySelectorAll("[data-queue-row]")];
   const active =
-    target.closest("[data-queue-row]") ?? form.querySelector("[data-active]");
+    target.closest("[data-queue-row]") ?? queue.querySelector("[data-active]");
   if (key === "j" || key === "k") {
     event.preventDefault();
     const previous = rows.indexOf(active);
@@ -96,7 +120,7 @@ document.addEventListener("keydown", (event) => {
             0,
             Math.min(rows.length - 1, previous + (key === "j" ? 1 : -1)),
           );
-    form.querySelector("[data-active]")?.removeAttribute("data-active");
+    queue.querySelector("[data-active]")?.removeAttribute("data-active");
     const row = rows[index];
     if (row) {
       row.setAttribute("data-active", "");
@@ -106,6 +130,12 @@ document.addEventListener("keydown", (event) => {
   } else if (key === "Enter" && active && !target.closest("a")) {
     event.preventDefault();
     active.querySelector("[data-clip-link]")?.click();
+  } else if (key === "x" && active && !event.repeat) {
+    event.preventDefault();
+    active.querySelector('input[name="id"]').click();
+  } else if (key === "s" && !event.repeat) {
+    event.preventDefault();
+    if (queueSelection(form)) form.elements.namedItem("when").focus();
   } else if ((key === "a" || key === "r") && !event.repeat) {
     event.preventDefault();
     if (!queueSelection(form)) return;
@@ -301,6 +331,8 @@ if (uploadForm) {
   async function sendBatch(files) {
     if (!files.length || busy) return;
     busy = true;
+    document.querySelector("#queue-upload-panel").hidden = false;
+    initQueue();
     submit.disabled = true;
     fileInput.disabled = true;
     feedback.hidden = false;

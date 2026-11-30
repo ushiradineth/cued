@@ -3,32 +3,16 @@ import { raw } from "hono/html";
 import type { Child } from "hono/jsx";
 import type { creatorInfo } from "../platforms/tiktok";
 import type { Options, Platform } from "../platforms/types";
+import {
+  canQueueRender,
+  nextPostAt,
+  queueUrl,
+  type ClipSummary,
+  type QueueState,
+  type queueModel,
+} from "./queue-model";
 
-export type PostSummary = {
-  id: string;
-  platform: Platform;
-  status: string;
-  scheduledAt: number | null;
-  url: string | null;
-  error: string | null;
-};
-
-export type ClipSummary = {
-  id: string;
-  originalName: string;
-  duration: number;
-  width: number;
-  height: number;
-  status: string;
-  preset: "crop" | "blur_fit";
-  cropX: number;
-  version: number;
-  renderStatus: string;
-  approved: boolean;
-  hasOriginal: boolean;
-  hasExport: boolean;
-  posts: PostSummary[];
-};
+type PostSummary = ClipSummary["posts"][number];
 
 export type PostView = PostSummary & {
   title: string;
@@ -41,11 +25,6 @@ export type PostView = PostSummary & {
 
 export type CreatorInfo = Awaited<ReturnType<typeof creatorInfo>>;
 
-export type QueueProps = {
-  clips: ClipSummary[];
-  filter: string;
-  message?: string | undefined;
-};
 export type ClipProps = {
   clip: ClipSummary;
   posts: PostView[];
@@ -104,15 +83,18 @@ const pages = [
 
 function Layout({
   page,
+  status,
   children,
 }: {
   page?: (typeof pages)[number]["name"];
+  status?: Child;
   children: Child;
 }) {
+  const queue = page === "Queue";
   return (
     <>
       {raw("<!doctype html>")}
-      <html lang="en">
+      <html lang="en" class={queue ? "queue-page" : undefined}>
         <head>
           <meta charset="utf-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -134,6 +116,7 @@ function Layout({
           </a>
           <header class="site-header">
             <nav aria-label="Main">
+              {queue && <span class="queue-site-name">shuclips</span>}
               {pages.map(({ name, href }) => (
                 <a
                   key={href}
@@ -143,6 +126,7 @@ function Layout({
                   {name}
                 </a>
               ))}
+              {status}
             </nav>
           </header>
           <main id="main" tabindex={-1} hx-history="false">
@@ -168,12 +152,14 @@ function Action({
   skipValidation,
   confirm,
   disabled,
+  label,
 }: {
   value: string;
   children: Child;
   skipValidation?: boolean;
   confirm?: boolean;
   disabled?: boolean | undefined;
+  label?: string;
 }) {
   return (
     <button
@@ -183,6 +169,7 @@ function Action({
       formnovalidate={skipValidation}
       data-confirm-publish={confirm ? "" : undefined}
       disabled={disabled}
+      aria-label={label}
     >
       {children}
     </button>
@@ -212,10 +199,10 @@ const local = (at: number, timeZone: string) => {
 };
 const numeric = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
 
-function Status({ value }: { value: string }) {
+function Status({ value, children }: { value: string; children?: Child }) {
   return (
     <span class="status" data-state={value}>
-      {words(value)}
+      {children ?? words(value)}
     </span>
   );
 }
@@ -235,170 +222,330 @@ function ExternalLink({ url }: { url: string }) {
   return <span>{url}</span>;
 }
 
-export function Queue({ clips, filter, message }: QueueProps) {
-  const filters = [
-    "new",
-    "rendered",
-    "approved",
-    "scheduled",
-    "done",
-    "failed",
-    "rejected",
-  ];
+function QueueFields({
+  state,
+  search = false,
+}: {
+  state: QueueState;
+  search?: boolean;
+}) {
   return (
-    <Layout page="Queue">
-      <h1>Queue</h1>
-      <section aria-labelledby="upload-heading" class="upload-section">
-        <h2 id="upload-heading">Upload</h2>
-        <form id="upload-form" class="toolbar" hidden>
-          <label class="field">
-            MP4 files{" "}
-            <input
-              type="file"
-              name="file"
-              accept="video/mp4,.mp4"
-              multiple
-              required
+    <>
+      {!search && <input type="hidden" name="filter" value={state.filter} />}
+      <input type="hidden" name="stage" value={state.stage} />
+      <input type="hidden" name="sort" value={state.sort} />
+    </>
+  );
+}
+
+const platformMarks = {
+  youtube: "YT",
+  tiktok: "TT",
+  instagram: "IG",
+} satisfies Record<Platform, string>;
+
+function QueueRow({
+  clip,
+  preview,
+  state,
+  timeZone,
+  timeFormat,
+}: {
+  clip: ClipSummary;
+  preview: boolean;
+  state: QueueState;
+  timeZone: string;
+  timeFormat: Intl.DateTimeFormat;
+}) {
+  const href = clipPath(clip.id);
+  const next = nextPostAt(clip);
+  return (
+    <tr data-queue-row="">
+      <td>
+        <input
+          type="checkbox"
+          form="queue-actions"
+          name="id"
+          value={clip.id}
+          aria-label={`Select ${clip.originalName}`}
+        />
+      </td>
+      <td>
+        <span class="frame queue-preview">
+          {preview && (
+            <img
+              src={`${href}/thumb/2`}
+              alt=""
+              loading="lazy"
+              width={27}
+              height={48}
             />
-          </label>
-          <button type="submit">Upload / resume</button>
-        </form>
-        <p class="muted" id="upload-drop-hint">
-          Drop MP4 files anywhere in Queue.
-        </p>
-        <noscript>
-          <p>Uploading and resuming require JavaScript.</p>
-        </noscript>
-        <div class="upload-feedback" id="upload-feedback" hidden>
+          )}
+        </span>
+      </td>
+      <td class="queue-mono">
+        <span title={clip.id}>{clip.id.slice(0, 8)}</span>
+      </td>
+      <th scope="row" class="clip-cell">
+        <a href={href} data-clip-link="" title={clip.originalName}>
+          {clip.originalName}
+        </a>
+        {clip.approved && <span class="sr-only"> (approved)</span>}
+        {clip.status === "rejected" && <span class="sr-only"> (rejected)</span>}
+      </th>
+      <td class="queue-mono">{clock(clip.duration)}</td>
+      <td class="queue-mono">
+        {clip.preset === "crop"
+          ? `crop @ ${clip.cropX.toFixed(2)}`
+          : clip.preset}
+      </td>
+      <td class="queue-mono">
+        {clip.renderStatus === "new" ? (
+          <span class="muted">—</span>
+        ) : (
+          <Status value={clip.renderStatus}>
+            {clip.renderStatus === "ready"
+              ? `done v${clip.version}`
+              : words(clip.renderStatus)}
+          </Status>
+        )}
+        {clip.renderStatus === "rendering" && (
           <progress
-            id="upload-progress"
-            aria-label="Upload progress"
-            max={100}
-            value={0}
-          ></progress>
-          <p id="upload-status" role="status"></p>
-          <a id="upload-result" hidden>
-            Open uploaded clip
-          </a>
+            class="queue-render-progress"
+            aria-label={`Rendering ${clip.originalName}`}
+          />
+        )}
+      </td>
+      <td>
+        <div class="queue-platforms">
+          {platforms.map((platform) => {
+            const value =
+              clip.posts.find((post) => post.platform === platform)?.status ??
+              "draft";
+            const description = `${platformNames[platform]}: ${words(value)}`;
+            return (
+              <span
+                key={platform}
+                class="status"
+                data-state={value}
+                title={description}
+              >
+                <span aria-hidden="true">{platformMarks[platform]}</span>
+                <span class="sr-only">{description}</span>
+              </span>
+            );
+          })}
         </div>
-      </section>
-      <section id="queue-results" aria-label="Queue results">
-        <Notice message={message} />
-        <div class="section-bar">
+      </td>
+      <td class="queue-mono">
+        {next === undefined ? (
+          <span class="muted">—</span>
+        ) : (
+          <time
+            datetime={new Date(next).toISOString()}
+            title={`${local(next, timeZone).replace("T", " ")} ${timeZone}`}
+          >
+            {timeFormat.format(next).replace(/,? at |, /, " ")}
+          </time>
+        )}
+      </td>
+      <td>
+        <form class="queue-row-actions" action="/ui/queue" method="post">
+          <QueueFields state={state} />
+          <input type="hidden" name="id" value={clip.id} />
+          <a href={href} aria-label={`Open ${clip.originalName}`}>
+            open
+          </a>
+          <Action
+            value="render"
+            label={`Render ${clip.originalName}`}
+            disabled={!canQueueRender(clip)}
+          >
+            render
+          </Action>
+          <Action
+            value="approve"
+            label={`Approve ${clip.originalName}`}
+            disabled={!clip.hasExport || clip.approved}
+          >
+            approve
+          </Action>
+        </form>
+      </td>
+    </tr>
+  );
+}
+
+function QueueUpload() {
+  return (
+    <section
+      aria-labelledby="upload-heading"
+      id="queue-upload-panel"
+      class="upload-section"
+      hx-preserve="true"
+      hidden
+    >
+      <h2 id="upload-heading">Upload MP4s</h2>
+      <form id="upload-form" class="toolbar" hidden>
+        <label class="field">
+          MP4 files{" "}
+          <input
+            type="file"
+            name="file"
+            accept="video/mp4,.mp4"
+            multiple
+            required
+          />
+        </label>
+        <button type="submit">Upload / resume</button>
+      </form>
+      <p class="muted" id="upload-drop-hint">
+        Drop MP4 files anywhere in Queue.
+      </p>
+      <div class="upload-feedback" id="upload-feedback" hidden>
+        <progress
+          id="upload-progress"
+          aria-label="Upload progress"
+          max={100}
+          value={0}
+        ></progress>
+        <p id="upload-status" role="status"></p>
+        <a id="upload-result" hidden>
+          Open uploaded clip
+        </a>
+      </div>
+    </section>
+  );
+}
+
+export function Queue({
+  model,
+  timeZone,
+  previews,
+  worker,
+  free,
+}: {
+  model: ReturnType<typeof queueModel>;
+  timeZone: string;
+  previews: Set<string>;
+  worker: SystemProps["worker"];
+  free: number;
+}) {
+  const { clips, state, counts } = model;
+  const sortUrl = queueUrl({
+    ...state,
+    sort: state.sort === "asc" ? "desc" : "asc",
+  });
+  const timeFormat = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+  const seen = worker
+    ? Math.max(0, Math.floor((Date.now() - worker.seenAt) / 60_000))
+    : undefined;
+  const status = (
+    <p class="queue-system queue-mono">
+      <span>
+        {worker
+          ? `worker: ${seen !== undefined && seen < 3 ? "online" : "offline"} (${worker.name}) · ${seen}m ago`
+          : "worker: not seen"}
+      </span>{" "}
+      <span>disk {numeric.format(free / 2 ** 30)} GiB free</span>{" "}
+      <span>
+        queue {model.rendering} rendering · {model.publishing} publishing
+      </span>
+    </p>
+  );
+  return (
+    <Layout page="Queue" status={status}>
+      <h1 class="sr-only">Queue</h1>
+      <section
+        id="queue-results"
+        aria-label="Queue results"
+        hx-target="#queue-results"
+        hx-select="#queue-results"
+        hx-swap="outerHTML"
+        hx-push-url="true"
+      >
+        <div class="queue-toolbar">
           <form
             id="queue-filter"
             method="get"
             action="/"
             hx-get="/"
-            hx-target="#queue-results"
-            hx-select="#queue-results"
-            hx-swap="outerHTML"
-            hx-push-url="true"
-            class="toolbar"
+            class="queue-search"
           >
-            <label>
-              Filter{" "}
-              <input
-                type="search"
-                id="queue-filter-select"
-                name="filter"
-                value={filter}
-                list="queue-filters"
-                placeholder="Name or status"
-                aria-keyshortcuts="/"
-              />
-            </label>
-            <datalist id="queue-filters">
-              {filters.map((value) => (
-                <option key={value} value={value} />
-              ))}
-            </datalist>
-            <button type="submit">Apply</button>
+            <QueueFields state={state} search />
+            <input
+              type="search"
+              id="queue-filter-select"
+              class="queue-mono"
+              name="filter"
+              value={state.filter}
+              placeholder="Filter clips… /"
+              aria-label="Filter clips by name, ID, or status"
+              aria-keyshortcuts="/"
+            />
+            <button type="submit" class="sr-only focus-control">
+              Apply filter
+            </button>
           </form>
-          <p class="muted" role="status">
-            {clips.length} {clips.length === 1 ? "clip" : "clips"}
-          </p>
-        </div>
-        {clips.length ? (
-          <form action="/ui/queue" method="post" id="queue-actions">
-            <div
-              class="table-wrap"
-              role="region"
-              aria-label="Clip queue"
-              tabindex={0}
+          <nav class="queue-filters" aria-label="Clip status filters">
+            {counts.map(({ stage, label, count }) => {
+              const href = queueUrl({ ...state, stage });
+              return (
+                <a
+                  key={stage}
+                  href={href}
+                  hx-get={href}
+                  aria-current={stage === state.stage ? "page" : undefined}
+                >
+                  {label} <span class="num">{count}</span>
+                </a>
+              );
+            })}
+          </nav>
+          <div class="queue-commands">
+            <button
+              type="button"
+              data-queue-upload=""
+              aria-expanded="false"
+              aria-controls="queue-upload-panel"
+              hidden
             >
-              <table class="queue-table">
-                <thead>
-                  <tr>
-                    <th scope="col">
-                      <input
-                        type="checkbox"
-                        id="queue-select-all"
-                        aria-label="Select all visible clips"
-                        hidden
-                      />
-                    </th>
-                    <th scope="col">Clip</th>
-                    <th scope="col">Duration</th>
-                    <th scope="col">Size</th>
-                    <th scope="col">Treatment</th>
-                    <th scope="col">Render</th>
-                    <th scope="col">Review</th>
-                    {platforms.map((platform) => (
-                      <th key={platform} scope="col">
-                        {platformNames[platform]}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {clips.map((clip) => (
-                    <tr key={clip.id} data-queue-row="">
-                      <td>
-                        <input
-                          type="checkbox"
-                          name="id"
-                          value={clip.id}
-                          aria-label={`Select ${clip.originalName}`}
-                        />
-                      </td>
-                      <th scope="row" class="clip-cell">
-                        <a href={clipPath(clip.id)} data-clip-link="">
-                          {clip.originalName}
-                        </a>
-                        <span class="muted clip-meta">
-                          <Status value={clip.status} />
-                          {!clip.hasOriginal && " · no original"}
-                          {!clip.hasExport && " · no export"}
-                        </span>
-                      </th>
-                      <td class="num">{clock(clip.duration)}</td>
-                      <td class="num nowrap">
-                        {clip.width} × {clip.height}
-                      </td>
-                      <td>{words(clip.preset)}</td>
-                      <td>
-                        <Status value={clip.renderStatus} />
-                      </td>
-                      <td>{clip.approved ? "Approved" : "Not approved"}</td>
-                      {platforms.map((platform) => {
-                        const post = clip.posts.find(
-                          (item) => item.platform === platform,
-                        );
-                        return (
-                          <td key={platform}>
-                            {post ? <Status value={post.status} /> : "—"}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div class="stack queue-tools">
+              Upload
+            </button>
+            <form action="/ui/queue" method="post">
+              <QueueFields state={state} />
+              <Action value="render_treated" disabled={!model.canRenderAll}>
+                Render all treated
+              </Action>
+            </form>
+          </div>
+        </div>
+        <QueueUpload />
+        <noscript>
+          <p class="queue-empty muted">
+            Uploading and resuming require JavaScript.
+          </p>
+        </noscript>
+        {clips.length ? (
+          <>
+            <form
+              class="queue-tools"
+              action="/ui/queue"
+              method="post"
+              id="queue-actions"
+            >
+              <QueueFields state={state} />
               <div class="toolbar">
-                <strong>Selected clips</strong>
+                <strong id="queue-selection" role="status">
+                  Selected clips
+                </strong>
                 <Action value="render" skipValidation>
                   Render
                 </Action>
@@ -411,31 +558,126 @@ export function Queue({ clips, filter, message }: QueueProps) {
                 <Action value="blur_fit" skipValidation>
                   Blur fit
                 </Action>
-              </div>
-              <div class="toolbar">
                 <label>
-                  Schedule for{" "}
+                  Schedule ({timeZone}){" "}
                   <input type="datetime-local" name="when" required />
                 </label>
                 <Action value="schedule">Schedule on all platforms</Action>
               </div>
-              <p
-                id="queue-feedback"
-                class="form-error"
-                role="status"
-                hidden
-              ></p>
-              <p class="muted" data-queue-shortcuts="" hidden>
-                <kbd>J</kbd>/<kbd>K</kbd> focus a row · <kbd>Enter</kbd> open ·{" "}
-                <kbd>A</kbd> approve selected · <kbd>R</kbd> render selected ·{" "}
-                <kbd>/</kbd> filter
-              </p>
+            </form>
+            <p
+              id="queue-feedback"
+              class="form-error queue-empty"
+              role="status"
+              hidden
+            ></p>
+            <div
+              class="table-wrap"
+              role="region"
+              aria-label="Clip queue"
+              tabindex={0}
+            >
+              <table class="queue-table">
+                <colgroup>
+                  <col class="queue-col-select" />
+                  <col class="queue-col-preview" />
+                  <col class="queue-col-id" />
+                  <col />
+                  <col class="queue-col-duration" />
+                  <col class="queue-col-preset" />
+                  <col class="queue-col-render" />
+                  <col class="queue-col-platforms" />
+                  <col class="queue-col-next" />
+                  <col class="queue-col-actions" />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th scope="col">
+                      <input
+                        type="checkbox"
+                        id="queue-select-all"
+                        form="queue-actions"
+                        aria-label="Select all visible clips"
+                        hidden
+                      />
+                    </th>
+                    <th scope="col">Preview</th>
+                    <th
+                      scope="col"
+                      aria-sort={
+                        state.sort === "asc" ? "ascending" : "descending"
+                      }
+                    >
+                      <a href={sortUrl} hx-get={sortUrl}>
+                        ID{" "}
+                        <span aria-hidden="true">
+                          {state.sort === "asc" ? "▲" : "▼"}
+                        </span>
+                      </a>
+                    </th>
+                    <th scope="col">Name</th>
+                    <th scope="col">Duration</th>
+                    <th scope="col">Preset</th>
+                    <th scope="col">Render</th>
+                    <th scope="col">Platforms</th>
+                    <th scope="col" title={timeZone}>
+                      Next post
+                    </th>
+                    <th scope="col">
+                      <span class="sr-only">Actions</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {clips.map((clip) => (
+                    <QueueRow
+                      key={clip.id}
+                      clip={clip}
+                      preview={previews.has(clip.id)}
+                      state={state}
+                      timeZone={timeZone}
+                      timeFormat={timeFormat}
+                    />
+                  ))}
+                </tbody>
+              </table>
             </div>
-          </form>
+          </>
         ) : (
-          <p class="muted empty">No clips match this filter.</p>
+          <p class="muted queue-empty">
+            {state.filter || state.stage !== "all"
+              ? "No clips match this filter."
+              : "No clips yet. Upload or drop an MP4 to start."}
+          </p>
         )}
       </section>
+      <footer
+        class="queue-shortcuts queue-mono muted"
+        data-queue-shortcuts=""
+        hidden
+      >
+        <span>
+          <kbd>j</kbd>/<kbd>k</kbd> move
+        </span>{" "}
+        <span>
+          <kbd>enter</kbd> open
+        </span>{" "}
+        <span>
+          <kbd>x</kbd> select
+        </span>{" "}
+        <span>
+          <kbd>a</kbd> approve
+        </span>{" "}
+        <span>
+          <kbd>r</kbd> render
+        </span>{" "}
+        <span>
+          <kbd>s</kbd> schedule
+        </span>{" "}
+        <span>
+          <kbd>/</kbd> filter
+        </span>
+      </footer>
     </Layout>
   );
 }

@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { existsSync } from "node:fs";
 import { and, desc, eq, gte, isNotNull } from "drizzle-orm";
 import { Hono } from "hono";
 import type { Context } from "hono";
@@ -40,6 +41,12 @@ import {
   postAction,
   queueAction,
 } from "./actions";
+import {
+  canRenderTreated,
+  queueModel,
+  queueState,
+  queueUrl,
+} from "./queue-model";
 import { Calendar, ClipPage, ErrorPage, Queue, SystemPage } from "./views";
 
 function equal(wanted: string, provided: string) {
@@ -146,6 +153,8 @@ export function createApp(
     return c.html(<ErrorPage message={message} />, status);
   });
 
+  const latestWorker = () =>
+    db.select().from(workers).orderBy(desc(workers.seenAt)).get() ?? null;
   const system = () => {
     const start = localToMillis(
       `${localDate(Date.now(), config.timeZone)}T00:00`,
@@ -176,8 +185,7 @@ export function createApp(
           today,
         };
       }),
-      worker:
-        db.select().from(workers).orderBy(desc(workers.seenAt)).get() ?? null,
+      worker: latestWorker(),
       free: media.freeBytes(),
       paused: getSetting(db, "paused") === "on",
       publicLinks: linksActive(db, config),
@@ -186,6 +194,8 @@ export function createApp(
     };
   };
 
+  const renderClip = (id: string) =>
+    db.transaction((tx) => queueRender(tx, getClip(tx, id), Date.now()));
   function action(input: unknown) {
     const a = actionSchema.parse(input);
     switch (a.action) {
@@ -196,13 +206,7 @@ export function createApp(
           ),
         };
       case "render":
-        return {
-          jobs: a.ids.map((id) =>
-            db.transaction((tx) =>
-              queueRender(tx, getClip(tx, id), Date.now()),
-            ),
-          ),
-        };
+        return { jobs: a.ids.map(renderClip) };
       case "approve":
       case "reject":
         a.ids.forEach((id) => setReview(db, id, a.action === "approve"));
@@ -289,8 +293,23 @@ export function createApp(
   };
 
   app.get("/", (c) => {
-    const filter = (c.req.query("filter") ?? "").slice(0, 120);
-    return c.html(<Queue clips={listClips(db, filter)} filter={filter} />);
+    const state = queueState(new URL(c.req.url).searchParams);
+    const model = queueModel(listClips(db), state);
+    return c.html(
+      <Queue
+        model={model}
+        timeZone={config.timeZone}
+        previews={
+          new Set(
+            model.clips
+              .filter((clip) => existsSync(media.thumb(clip.id, 2)))
+              .map((clip) => clip.id),
+          )
+        }
+        worker={latestWorker()}
+        free={media.freeBytes()}
+      />,
+    );
   });
   app.get("/clips/:id", async (c) =>
     c.html(
@@ -330,8 +349,12 @@ export function createApp(
   app.post("/api/action", async (c) => c.json(action(await parseJson(c))));
 
   app.post("/ui/queue", async (c) => {
-    action(queueAction(await parseForm(c)));
-    return c.redirect("/", 303);
+    const form = await parseForm(c);
+    if (form.get("action") === "render_treated") {
+      for (const clip of listClips(db).filter(canRenderTreated))
+        renderClip(clip.id);
+    } else action(queueAction(form));
+    return c.redirect(queueUrl(queueState(form)), 303);
   });
   app.post("/ui/clips/:id", async (c) => {
     const id = clipId.parse(c.req.param("id"));
