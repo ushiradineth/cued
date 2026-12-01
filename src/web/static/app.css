@@ -249,17 +249,6 @@ input[type="range"] {
   border: 1px solid var(--line);
 }
 
-.upload-section {
-  border-block-end: 1px solid var(--line);
-  padding-block-end: 0.85rem;
-}
-.upload-feedback {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.35rem 0.65rem;
-  margin-block-start: 0.6rem;
-}
 progress {
   inline-size: min(17rem, 100%);
 }
@@ -395,9 +384,70 @@ kbd {
   text-decoration: underline;
 }
 .queue-tools,
-.queue-empty,
-.queue-page .upload-section {
+.queue-empty {
   padding: 0.5rem 1rem;
+}
+.upload-section {
+  padding: 0.625rem 1rem;
+  border-block-end: 1px solid var(--line);
+}
+.upload-entry,
+.upload-feedback {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.375rem 0.875rem;
+  overflow-wrap: anywhere;
+}
+.upload-entry h2 {
+  font-size: inherit;
+  font-weight: 650;
+  margin: 0;
+}
+.upload-picker {
+  background: var(--ink);
+  border: 1px solid var(--ink);
+  border-radius: 0;
+  color: var(--page);
+  min-block-size: 1.75rem;
+  padding: 0.2rem 0.625rem;
+}
+.upload-picker:hover:not(:disabled) {
+  background: var(--muted);
+}
+.upload-section[data-dragging] {
+  background: var(--hover);
+  outline: 1px dashed var(--focus);
+  outline-offset: -2px;
+}
+#queue-results:not([data-upload-empty]) .upload-picker,
+#queue-results:not([data-upload-empty])
+  .upload-section:not([data-dragging])
+  .upload-entry {
+  display: none;
+}
+.upload-entry + .upload-feedback:not([hidden]) {
+  padding-block-start: 0.5rem;
+}
+#queue-results:not([data-upload-empty])
+  .upload-section:not([data-dragging])
+  .upload-feedback {
+  padding-block-start: 0;
+}
+.upload-feedback progress {
+  inline-size: min(7rem, 100%);
+  block-size: 0.4rem;
+}
+#upload-errors {
+  flex-basis: 100%;
+  margin: 0;
+  padding-inline-start: 1.25rem;
+}
+.clip-source-note {
+  margin-block-start: 0.4rem;
+}
+.clip-source-note p {
+  margin-block-end: 0.25rem;
 }
 .queue-tools {
   background: var(--surface);
@@ -578,7 +628,8 @@ kbd {
   .queue-search input {
     inline-size: min(100%, 20rem);
   }
-  .queue-toolbar button {
+  .queue-toolbar button,
+  .upload-picker {
     min-block-size: 2.25rem;
   }
 }
@@ -846,11 +897,13 @@ kbd {
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 0.2rem;
 }
-.compact-page .clip-workspace button.frame {
+.frame {
   display: block;
   position: relative;
   background: var(--surface);
   overflow: hidden;
+}
+.compact-page .clip-workspace button.frame {
   padding: 0;
 }
 .frame img {

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { createReadStream, existsSync, mkdirSync, statfsSync } from "node:fs";
 import { basename, join } from "node:path";
 import { Problem } from "../domain/errors";
+import { sourceFormat } from "./source-format";
 
 export const MiB = 1024 * 1024;
 export const DAY = 86_400_000;
@@ -18,6 +19,7 @@ export class MediaStore {
   }
 
   original(id: string) {
+    // Keep the on-disk key stable for staged uploads, existing clips, and cleanup. The suffix is not the container type.
     return join(this.root, "originals", `${id}.mp4`);
   }
   staging(id: string) {
@@ -48,11 +50,16 @@ export class MediaStore {
 }
 
 export function cleanName(name: string) {
-  return (
-    basename(name.replaceAll("\\", "/"))
-      .replace(/[\x00-\x1f\x7f]/g, "")
-      .slice(0, 220) || "clip.mp4"
+  const file = basename(name.replaceAll("\\", "/")).replace(
+    /[\x00-\x1f\x7f]/g,
+    "",
   );
+  if (!file) return "clip.mp4";
+  const { extension } = sourceFormat(file);
+  const suffix = file.toLowerCase().endsWith(extension)
+    ? file.slice(-extension.length)
+    : "";
+  return file.length > 220 ? file.slice(0, 220 - suffix.length) + suffix : file;
 }
 
 export async function sha256(path: string) {

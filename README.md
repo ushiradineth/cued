@@ -1,6 +1,6 @@
 # shuclips
 
-Upload already-cut gameplay MP4s, review a vertical export, and publish to YouTube Shorts, TikTok, and Instagram Reels. A macOS worker does the video conversion; the server stores files, runs the calendar, and publishes even while the Mac sleeps.
+Upload already-cut gameplay clips (MP4, MOV, or MKV), review a vertical MP4 export, and publish to YouTube Shorts, TikTok, and Instagram Reels. A macOS worker does the video conversion; the server stores files, runs the calendar, and publishes even while the Mac sleeps.
 
 ## Run locally
 
@@ -8,7 +8,7 @@ You need [Bun](https://bun.com/) 1.3.13 or later, plus `ffmpeg` and `ffprobe` on
 
 1. Run `bun install --frozen-lockfile`. Copy `.env.example` to `.env`, restrict it to your user (`chmod 600 .env`), and fill the three required secrets. Generate each separately with `openssl rand -hex 32`.
 2. Run `bun run start`. Open `http://127.0.0.1:7432` and sign in as `admin` with `SHUCLIPS_API_TOKEN` as the password.
-3. In a second terminal, run `bun run worker`. Drop an MP4 on Queue. The worker starts with **Blur fit**, which preserves the whole frame and HUD. Switch to **Crop** to fill 9:16 with a chosen horizontal position. Neither mode trims the clip. The output preserves audio and the source frame rate up to 60 fps.
+3. In a second terminal, run `bun run worker`. Drop videos on Queue or choose files. The worker starts with **Blur fit**, which preserves the whole frame and HUD. Switch to **Crop** to fill 9:16 with a chosen horizontal position. Neither mode trims the clip. The output preserves audio and the source frame rate up to 60 fps. If your browser can't play an original, use the source frames or play the MP4 export.
 4. Review and approve the export. Save captions and platform options in Clip. Choose **Publish now** or schedule a date and time. Use Calendar to move a slot or fill daily slots for approved clips.
 
 The server starts uploading at the slot in `SHUCLIPS_TIME_ZONE`; platform processing determines when the post becomes visible. By default, an unstarted slot missed by more than 15 minutes waits for a retry. Changing a treatment does not replace an export already scheduled. For unknown publish outcomes, verify the platform first and record the post URL in Clip. Automatic retries do not send a second final publish request when the first may have landed.

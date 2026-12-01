@@ -9,12 +9,15 @@ function queueBoxes(form) {
 function initQueue() {
   const queue = document.querySelector("#queue-results");
   if (!queue) return;
+  const panel = queue.querySelector("#queue-upload-panel");
   const upload = queue.querySelector("[data-queue-upload]");
-  upload.hidden = false;
-  upload.setAttribute(
-    "aria-expanded",
-    String(!queue.querySelector("#queue-upload-panel").hidden),
-  );
+  const empty = queue.hasAttribute("data-upload-empty");
+  upload.hidden = empty;
+  upload.disabled = panel.hasAttribute("data-uploading");
+  panel.hidden =
+    !empty &&
+    !panel.hasAttribute("data-dragging") &&
+    panel.querySelector("#upload-feedback").hidden;
   const form = queue.querySelector("#queue-actions");
   if (!form) return;
   const master = queue.querySelector("#queue-select-all");
@@ -49,15 +52,6 @@ function queueSelection(form) {
   feedback.textContent = "Select at least one clip.";
   return false;
 }
-
-document.addEventListener("click", (event) => {
-  const button = event.target.closest?.("[data-queue-upload]");
-  if (!button) return;
-  const panel = document.querySelector("#queue-upload-panel");
-  panel.hidden = !panel.hidden;
-  button.setAttribute("aria-expanded", String(!panel.hidden));
-  if (!panel.hidden) panel.querySelector('input[type="file"]').focus();
-});
 
 document.addEventListener("submit", (event) => {
   const form = event.target;
@@ -406,6 +400,14 @@ if (treatment && mediaPanel) {
   const output = treatment.querySelector("[data-crop-value]");
   const preview = mediaPanel.querySelector("[data-vertical-preview]");
   const source = mediaPanel.querySelector("[data-source-video]");
+  if (source) {
+    const note = mediaPanel.querySelector("[data-source-note]");
+    const showSourceError = () => {
+      note.hidden = false;
+    };
+    source.addEventListener("error", showSourceError);
+    if (source.error) showSourceError();
+  }
   const vertical = mediaPanel.querySelector("[data-export-video]");
   const label = mediaPanel.querySelector("[data-vertical-label]");
   const unsaved = treatment.querySelector("[data-unsaved-treatment]");
@@ -563,34 +565,42 @@ async function sendFile(file, report, phase) {
   return result.id;
 }
 
-const uploadForm = document.querySelector("#upload-form");
-if (uploadForm) {
-  const fileInput = uploadForm.elements.namedItem("file");
-  const submit = uploadForm.querySelector('button[type="submit"]');
-  const feedback = document.querySelector("#upload-feedback");
-  const progress = document.querySelector("#upload-progress");
-  const status = document.querySelector("#upload-status");
-  const result = document.querySelector("#upload-result");
-  let busy = false;
-  uploadForm.hidden = false;
-  async function sendBatch(files) {
-    if (!files.length || busy) return;
-    busy = true;
-    document.querySelector("#queue-upload-panel").hidden = false;
+const uploadPanel = document.querySelector("#queue-upload-panel");
+if (uploadPanel) {
+  const fileInput = uploadPanel.querySelector("#upload-files");
+  const picker = uploadPanel.querySelector(".upload-picker");
+  const feedback = uploadPanel.querySelector("#upload-feedback");
+  const progress = uploadPanel.querySelector("#upload-progress");
+  const status = uploadPanel.querySelector("#upload-status");
+  const result = uploadPanel.querySelector("#upload-result");
+  const errors = uploadPanel.querySelector("#upload-errors");
+  const formats = fileInput.accept.split(",");
+  const busy = () => uploadPanel.hasAttribute("data-uploading");
+  const clearDrag = () => {
+    if (!uploadPanel.hasAttribute("data-dragging")) return;
+    uploadPanel.removeAttribute("data-dragging");
     initQueue();
-    submit.disabled = true;
+  };
+
+  async function sendBatch(files) {
+    if (!files.length || busy()) return;
+    uploadPanel.setAttribute("data-uploading", "");
+    picker.disabled = true;
     fileInput.disabled = true;
     feedback.hidden = false;
+    progress.hidden = false;
     result.hidden = true;
-    progress.value = 0;
-    status.classList.remove("form-error");
-    const errors = [];
+    errors.replaceChildren();
+    errors.hidden = true;
+    initQueue();
     let count = 0;
     for (const file of files) {
       status.textContent = `Checking ${file.name}…`;
-      progress.value = 0;
+      progress.removeAttribute("value");
       let lastPercent = -1;
       try {
+        if (!formats.some((format) => file.name.toLowerCase().endsWith(format)))
+          throw new Error("Choose an MP4, MOV, or MKV file.");
         if (!file.size) throw new Error("File is empty.");
         const id = await sendFile(
           file,
@@ -608,34 +618,46 @@ if (uploadForm) {
         );
         count++;
         result.href = `/clips/${encodeURIComponent(id)}`;
-        result.hidden = false;
       } catch (error) {
-        errors.push(
-          `${file.name}: ${error instanceof Error ? error.message : "Upload failed."}`,
-        );
+        const item = document.createElement("li");
+        item.textContent = `${file.name}: ${error instanceof Error ? error.message : "Upload failed."}`;
+        errors.append(item);
       }
     }
-    status.classList.toggle("form-error", errors.length > 0);
-    status.textContent = [
-      `Uploaded ${count} of ${files.length}.`,
-      ...errors,
-    ].join(" ");
-    uploadForm.reset();
-    busy = false;
-    submit.disabled = false;
+    progress.hidden = true;
+    errors.hidden = !errors.childElementCount;
+    result.hidden = count === 0;
+    status.textContent = `Uploaded ${count} of ${files.length}.`;
+    fileInput.value = "";
+    uploadPanel.removeAttribute("data-uploading");
+    picker.disabled = false;
     fileInput.disabled = false;
+    initQueue();
     if (count) document.querySelector("#queue-filter")?.requestSubmit();
   }
-  uploadForm.addEventListener("submit", (event) => {
-    event.preventDefault();
+  document.addEventListener("click", (event) => {
+    if (event.target.closest?.("[data-pick-videos]") && !busy())
+      fileInput.click();
+  });
+  fileInput.addEventListener("change", () => {
     void sendBatch([...fileInput.files]);
   });
   document.addEventListener("dragover", (event) => {
-    if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+    if (!event.dataTransfer?.types.includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = busy() ? "none" : "copy";
+    if (!busy() && !uploadPanel.hasAttribute("data-dragging")) {
+      uploadPanel.setAttribute("data-dragging", "");
+      initQueue();
+    }
+  });
+  document.addEventListener("dragleave", (event) => {
+    if (!event.relatedTarget) clearDrag();
   });
   document.addEventListener("drop", (event) => {
     if (!event.dataTransfer?.files.length) return;
     event.preventDefault();
+    clearDrag();
     void sendBatch([...event.dataTransfer.files]);
   });
 }

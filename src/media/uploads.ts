@@ -7,6 +7,7 @@ import { clips, uploads } from "../db/schema";
 import { addClip } from "../domain/clips";
 import { Problem, requireValue } from "../domain/errors";
 import { makeThumbnails, probe } from "../render/video";
+import { sourceFormat } from "./source-format";
 import { CHUNK_SIZE, DAY, MediaStore, cleanName, sha256 } from "./store";
 
 export const hashValue = z.string().regex(/^[0-9a-f]{64}$/);
@@ -183,9 +184,13 @@ export class Uploads {
         await drop();
         throw new Problem("Could not read a video track from this file.", 422);
       }
-      if (!info.format.split(",").includes("mp4")) {
+      const { demuxer } = sourceFormat(row.name);
+      if (!info.format.split(",").includes(demuxer)) {
         await drop();
-        throw new Problem("Use an MP4 file for pre-cut gameplay.", 422);
+        throw new Problem(
+          "Use an MP4, MOV, or MKV file with a matching extension.",
+          422,
+        );
       }
       await mkdir(this.media.thumbs(id), { recursive: true });
       if (source === staging) await rename(staging, original);

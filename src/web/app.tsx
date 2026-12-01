@@ -30,6 +30,7 @@ import { purge } from "../jobs/purge";
 import { RenderJobs } from "../jobs/render";
 import { getSetting, setSetting } from "../jobs/settings";
 import { verifyLink } from "../media/links";
+import { sourceFormat } from "../media/source-format";
 import { serveFile, type MediaStore } from "../media/store";
 import { bodyChunk, hashValue, initUpload, Uploads } from "../media/uploads";
 import { creatorInfo } from "../platforms/tiktok";
@@ -659,7 +660,11 @@ export function createApp(
   app.on(["GET", "HEAD"], "/clips/:id/media/:kind", (c) => {
     const clip = getClip(db, clipId.parse(c.req.param("id")));
     if (c.req.param("kind") === "original" && clip.originalPurgedAt === null)
-      return serveFile(c.req.raw, media.original(clip.id), "video/mp4");
+      return serveFile(
+        c.req.raw,
+        media.original(clip.id),
+        sourceFormat(clip.originalName).mime,
+      );
     if (c.req.param("kind") === "export") {
       const platform = c.req.query("platform");
       const pinned = platform
@@ -700,7 +705,7 @@ export function createApp(
     serveFile(
       c.req.raw,
       worker.original(clipId.parse(c.req.param("id")), lease(c)),
-      "video/mp4",
+      "application/octet-stream",
     ),
   );
   app.post("/worker/jobs/:id/renew", (c) => {

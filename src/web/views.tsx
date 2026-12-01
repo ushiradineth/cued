@@ -2,6 +2,7 @@
 import { raw } from "hono/html";
 import type { Child } from "hono/jsx";
 import type { postViews } from "../domain/posts";
+import { sourceFormats } from "../media/source-format";
 import type { creatorInfo } from "../platforms/tiktok";
 import type { Options, Platform } from "../platforms/types";
 import {
@@ -463,6 +464,7 @@ function QueueRow({
 }
 
 function QueueUpload() {
+  const formats = sourceFormats.map(({ extension }) => extension);
   return (
     <section
       aria-labelledby="upload-heading"
@@ -471,23 +473,29 @@ function QueueUpload() {
       hx-preserve="true"
       hidden
     >
-      <h2 id="upload-heading">Upload MP4s</h2>
-      <form id="upload-form" class="toolbar" hidden>
-        <label class="field">
-          MP4 files{" "}
-          <input
-            type="file"
-            name="file"
-            accept="video/mp4,.mp4"
-            multiple
-            required
-          />
-        </label>
-        <button type="submit">Upload / resume</button>
-      </form>
-      <p class="muted" id="upload-drop-hint">
-        Drop MP4 files anywhere in Queue.
-      </p>
+      <div class="upload-entry">
+        <h2 id="upload-heading">Drop videos here</h2>
+        <p class="muted" id="upload-formats">
+          {formats
+            .map((extension) => extension.slice(1).toUpperCase())
+            .join(", ")}
+        </p>
+        <button
+          type="button"
+          class="upload-picker"
+          data-pick-videos=""
+          aria-describedby="upload-formats"
+        >
+          Choose files
+        </button>
+        <input
+          type="file"
+          id="upload-files"
+          accept={formats.join(",")}
+          multiple
+          hidden
+        />
+      </div>
       <div class="upload-feedback" id="upload-feedback" hidden>
         <progress
           id="upload-progress"
@@ -497,8 +505,9 @@ function QueueUpload() {
         ></progress>
         <p id="upload-status" role="status"></p>
         <a id="upload-result" hidden>
-          Open uploaded clip
+          Open clip
         </a>
+        <ul id="upload-errors" class="form-error" hidden></ul>
       </div>
     </section>
   );
@@ -545,6 +554,11 @@ export function Queue({
       <h1 class="sr-only">Queue</h1>
       <section
         id="queue-results"
+        data-upload-empty={
+          !clips.length && !state.filter && state.stage === "all"
+            ? ""
+            : undefined
+        }
         aria-label="Queue results"
         hx-target="#queue-results"
         hx-select="#queue-results"
@@ -593,8 +607,7 @@ export function Queue({
             <button
               type="button"
               data-queue-upload=""
-              aria-expanded="false"
-              aria-controls="queue-upload-panel"
+              data-pick-videos=""
               hidden
             >
               Upload
@@ -724,11 +737,9 @@ export function Queue({
             </div>
           </>
         ) : (
-          <p class="muted queue-empty">
-            {state.filter || state.stage !== "all"
-              ? "No clips match this filter."
-              : "No clips yet. Upload or drop an MP4 to start."}
-          </p>
+          (state.filter || state.stage !== "all") && (
+            <p class="muted queue-empty">No clips match this filter.</p>
+          )
         )}
       </section>
       <ShortcutFooter />
@@ -1223,6 +1234,17 @@ function ClipMedia({
               </span>
             )}
           </div>
+          {sourceAvailable && (
+            <div class="clip-source-note" data-source-note="" hidden>
+              <p class="muted">
+                This browser can’t play the original. Use the preview frames or
+                the MP4 export.
+              </p>
+              <a href={`${path}/media/original`} download={clip.originalName}>
+                Download original
+              </a>
+            </div>
+          )}
         </div>
         <div class="clip-vertical">
           <p class="muted">
