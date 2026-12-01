@@ -2,7 +2,7 @@ import { z } from "zod";
 import { platforms } from "../db/schema";
 import { formatTreatment, legacyTreatment } from "../render/treatment";
 import { Problem } from "../domain/errors";
-import { optionsSchema } from "../domain/posts";
+import { optionsSchema } from "../domain/post-settings";
 
 export const clipId = z.uuid();
 export const platformId = z.enum(platforms);
@@ -14,7 +14,10 @@ const postKey = { id: clipId, platform: platformId };
 export const actionSchema = z.discriminatedUnion("action", [
   z.discriminatedUnion("preset", [
     legacyTreatment.extend(editTreatment),
-    formatTreatment.extend(editTreatment),
+    formatTreatment.extend({
+      ...editTreatment,
+      formatId: z.string().max(64).optional(),
+    }),
   ]),
   z.object({ action: z.enum(["render", "approve", "reject"]), ids }),
   z.object({
@@ -23,6 +26,7 @@ export const actionSchema = z.discriminatedUnion("action", [
     title: z.string().max(500).optional(),
     caption: z.string().max(10000).optional(),
     captionSource: z.enum(["shared", "override"]).optional(),
+    draftVersion: z.int().nonnegative().optional(),
     consentProof: z
       .string()
       .regex(/^[0-9a-f]{64}$/)
@@ -71,6 +75,7 @@ export function queueAction(form: URLSearchParams, id?: string) {
         str(form, "preset") === "format"
           ? readLayout(form.get("layout"))
           : undefined,
+      formatId: str(form, "formatId"),
       normalizeAudio: form.has("audioSetting")
         ? checked(form, "normalizeAudio")
         : undefined,
@@ -134,6 +139,9 @@ export function postAction(
       title: str(form, "title"),
       caption: str(form, "caption"),
       captionSource: str(form, "captionSource"),
+      draftVersion: form.has("draftVersion")
+        ? Number(form.get("draftVersion"))
+        : undefined,
       consentProof: str(form, "consentProof"),
       options,
     };

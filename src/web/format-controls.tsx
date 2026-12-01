@@ -5,68 +5,27 @@ import type { VideoLayout } from "../render/format-geometry";
 export type FormatChoices = ReturnType<typeof listVideoFormats>;
 
 export function FormatControls({
-  path,
+  library,
+  clipId,
   choices,
   layout,
+  source,
 }: {
-  path: string;
+  library?: string;
+  clipId?: string;
   choices: FormatChoices;
   layout: VideoLayout | null;
+  source: { id: string; name: string } | null;
 }) {
-  return (
-    <section
-      class="stack format-tools"
-      data-format-tools={path}
-      hidden
-      aria-labelledby="format-heading"
-    >
-      <h3 id="format-heading">Video format</h3>
-      <input
-        type="hidden"
-        name="layout"
-        value={layout ? JSON.stringify(layout) : ""}
-      />
-      <label class="field">
-        Load format
-        <select data-format-choice="">
-          <option value="">Custom layout</option>
-          <optgroup label="Starting points">
-            {choices
-              .filter((format) => !format.editable)
-              .map((format) => (
-                <option
-                  key={format.id}
-                  value={format.id}
-                  data-layout={JSON.stringify(format.layout)}
-                >
-                  {format.name}
-                </option>
-              ))}
-          </optgroup>
-          <optgroup label="Saved formats" data-format-saved="">
-            {choices
-              .filter((format) => format.editable)
-              .map((format) => (
-                <option
-                  key={format.id}
-                  value={format.id}
-                  data-layout={JSON.stringify(format.layout)}
-                >
-                  {format.name}
-                </option>
-              ))}
-          </optgroup>
-        </select>
-      </label>
+  const deleted = source && !choices.some(({ id }) => id === source.id);
+  const tools = (
+    <div class="stack format-adjustments">
       <div class="toolbar">
         <button type="button" data-draw-crop="gameplay" aria-pressed="false">
           Draw gameplay crop
         </button>
         <button type="button" data-draw-crop="overlay" aria-pressed="false">
           Draw kill feed
-        </button>
-        <button type="button" data-format-export="" hidden>
-          Show saved export
         </button>
       </div>
       <p class="muted" data-format-hint="">
@@ -102,25 +61,102 @@ export function FormatControls({
           )}
         </div>
       </details>
-      <div class="stack format-library">
+    </div>
+  );
+  return (
+    <section
+      class="stack format-tools"
+      data-format-tools={library ?? ""}
+      hidden
+      aria-label="Video format controls"
+    >
+      <input
+        type="hidden"
+        name="layout"
+        value={layout ? JSON.stringify(layout) : ""}
+      />
+      <input type="hidden" name="formatId" value={source?.id ?? ""} />
+      <div class="format-picker">
         <label class="field">
-          Format name
-          <input type="text" maxlength={64} data-format-name="" />
+          Video format
+          <select data-format-choice="">
+            <option value="" selected={!source}>
+              {library ? "New format" : "Custom layout"}
+            </option>
+            {deleted && (
+              <option value={source.id} selected>
+                {source.name} (deleted)
+              </option>
+            )}
+            <optgroup label="Starting points">
+              {choices
+                .filter((format) => !format.editable)
+                .map((format) => (
+                  <option
+                    key={format.id}
+                    value={format.id}
+                    selected={source?.id === format.id}
+                    data-layout={JSON.stringify(format.layout)}
+                  >
+                    {format.name}
+                  </option>
+                ))}
+            </optgroup>
+            <optgroup label="Saved formats" data-format-saved="">
+              {choices
+                .filter((format) => format.editable)
+                .map((format) => (
+                  <option
+                    key={format.id}
+                    value={format.id}
+                    selected={source?.id === format.id}
+                    data-layout={JSON.stringify(format.layout)}
+                  >
+                    {format.name}
+                  </option>
+                ))}
+            </optgroup>
+          </select>
         </label>
-        <div class="toolbar">
-          <button type="button" data-format-action="save">
-            Save as format
-          </button>
-          <button type="button" data-format-action="update" disabled>
-            Update saved format
-          </button>
-          <button type="button" data-format-action="delete" disabled>
-            Delete format
-          </button>
-        </div>
-        <p class="form-error" role="alert" data-format-error="" hidden></p>
-        <p class="muted" role="status" data-format-status="" hidden></p>
+        {clipId && (
+          <a href={`/formats?clip=${clipId}`} data-manage-formats="">
+            Manage formats
+          </a>
+        )}
       </div>
+      {!library && <p class="muted" data-format-origin="" hidden></p>}
+      {library ? (
+        tools
+      ) : (
+        <details class="format-adjust">
+          <summary>Adjust layout</summary>
+          {tools}
+          <button type="button" data-format-export="" hidden>
+            Show saved export
+          </button>
+        </details>
+      )}
+      {library && (
+        <div class="stack format-library">
+          <label class="field">
+            Format name
+            <input type="text" maxlength={64} data-format-name="" />
+          </label>
+          <div class="toolbar">
+            <button type="button" data-format-action="save">
+              Save as format
+            </button>
+            <button type="button" data-format-action="update" disabled>
+              Update saved format
+            </button>
+            <button type="button" data-format-action="delete" disabled>
+              Delete format
+            </button>
+          </div>
+          <p class="muted" role="status" data-format-status="" hidden></p>
+        </div>
+      )}
+      <p class="form-error" role="alert" data-format-error="" hidden></p>
     </section>
   );
 }

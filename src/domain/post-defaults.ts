@@ -4,4 +4,4 @@ export const defaultPostOptions = {
   youtube: { privacy: "public", madeForKids: false },
   instagram: { shareToFeed: true },
   tiktok: {},
-} satisfies Record<Platform, Options>;
+} as const satisfies Record<Platform, Options>;

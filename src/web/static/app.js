@@ -69,13 +69,47 @@ document.addEventListener("submit", (event) => {
     event.preventDefault();
   if (
     event.submitter?.matches("[data-confirm-template-delete]") &&
-    !window.confirm("Delete this template? Saved captions will stay the same.")
+    !window.confirm(
+      "Delete this template? Existing drafts and posts won’t change.",
+    )
+  )
+    event.preventDefault();
+  if (
+    form.matches("[data-template-apply]") &&
+    !window.confirm(
+      "Apply this template to the editable drafts on this clip? Queued and published posts won’t change.",
+    )
   )
     event.preventDefault();
 });
 
 let goUntil = 0;
 document.addEventListener("keydown", (event) => {
+  const input = event.target;
+  if (
+    event.key === "Enter" &&
+    !event.defaultPrevented &&
+    !event.isComposing &&
+    event.keyCode !== 229 &&
+    input instanceof HTMLInputElement &&
+    input.form?.closest("[data-clip-workspace], [data-explicit-save]") &&
+    [
+      "text",
+      "number",
+      "url",
+      "search",
+      "email",
+      "tel",
+      "date",
+      "time",
+      "datetime-local",
+    ].includes(input.type)
+  ) {
+    event.preventDefault();
+    if (input.matches("[data-format-position]"))
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    return;
+  }
   if (
     event.defaultPrevented ||
     event.isComposing ||
@@ -394,6 +428,45 @@ for (const draft of document.querySelectorAll("[data-post-draft]")) {
 
 const treatment = document.querySelector("[data-treatment]");
 const mediaPanel = document.querySelector("[data-clip-media]");
+const preview = mediaPanel?.querySelector("[data-vertical-preview]");
+const source = mediaPanel?.querySelector("[data-source-video]");
+const still = mediaPanel?.querySelector("[data-source-still]");
+if (source) {
+  const note = mediaPanel.querySelector("[data-source-note]");
+  const showSourceError = () => {
+    note.hidden = false;
+    if (still) {
+      still.hidden = false;
+      source.hidden = true;
+    }
+  };
+  source.addEventListener("error", showSourceError);
+  if (source.error) showSourceError();
+}
+for (const frame of mediaPanel?.querySelectorAll("[data-frame]") ?? []) {
+  frame.addEventListener("click", () => {
+    if (source) {
+      if (!source.error) {
+        source.pause();
+        source.currentTime = Number(frame.dataset.frame);
+      }
+      source.poster = frame.dataset.poster;
+    }
+    if (still) still.src = frame.dataset.poster;
+    for (const image of preview?.querySelectorAll("img") ?? [])
+      image.src = frame.dataset.poster;
+  });
+}
+const formatLibrary = document.querySelector("[data-format-library]");
+if (formatLibrary) {
+  import("/static/format-editor.js")
+    .then(({ mountFormatEditor }) =>
+      mountFormatEditor(formatLibrary, mediaPanel).setActive(true),
+    )
+    .catch(() => {
+      formatLibrary.querySelector("[data-format-load-error]").hidden = false;
+    });
+}
 if (treatment && mediaPanel) {
   const crop = treatment.elements.namedItem("cropX");
   const preset = treatment.elements.namedItem("preset");
@@ -402,26 +475,13 @@ if (treatment && mediaPanel) {
     Number(mediaPanel.dataset.width) / Number(mediaPanel.dataset.height);
   const windows = mediaPanel.querySelectorAll(".crop-window");
   const output = treatment.querySelector("[data-crop-value]");
-  const preview = mediaPanel.querySelector("[data-vertical-preview]");
-  const source = mediaPanel.querySelector("[data-source-video]");
-  const still = mediaPanel.querySelector("[data-source-still]");
-  if (source) {
-    const note = mediaPanel.querySelector("[data-source-note]");
-    const showSourceError = () => {
-      note.hidden = false;
-      if (still) {
-        still.hidden = false;
-        source.hidden = true;
-      }
-    };
-    source.addEventListener("error", showSourceError);
-    if (source.error) showSourceError();
-  }
   const vertical = mediaPanel.querySelector("[data-export-video]");
   const label = mediaPanel.querySelector("[data-vertical-label]");
   const unsaved = treatment.querySelector("[data-unsaved-treatment]");
   const layout = treatment.elements.namedItem("layout");
   const savedLayout = layout?.value;
+  const formatId = treatment.elements.namedItem("formatId");
+  const savedFormatId = formatId?.value;
   const cropControls = treatment.querySelector("[data-crop-controls]");
   const saveLabel = treatment.querySelector("[data-treatment-save-label]");
   let formatEditor;
@@ -433,7 +493,7 @@ if (treatment && mediaPanel) {
     const framingChanged =
       selected !== treatment.dataset.preset ||
       (selected === "format"
-        ? layout?.value !== savedLayout
+        ? layout?.value !== savedLayout || formatId?.value !== savedFormatId
         : x !== Number(treatment.dataset.crop));
     output.value = x.toFixed(2);
     cropControls.hidden = custom;
@@ -476,20 +536,6 @@ if (treatment && mediaPanel) {
       }
     }
   };
-  for (const frame of mediaPanel.querySelectorAll("[data-frame]")) {
-    frame.addEventListener("click", () => {
-      if (source) {
-        if (!source.error) {
-          source.pause();
-          source.currentTime = Number(frame.dataset.frame);
-        }
-        source.poster = frame.dataset.poster;
-      }
-      if (still) still.src = frame.dataset.poster;
-      for (const image of preview?.querySelectorAll("img") ?? [])
-        image.src = frame.dataset.poster;
-    });
-  }
   treatment.addEventListener("input", redrawCrop);
   treatment.addEventListener("reset", () => setTimeout(redrawCrop, 0));
   if (treatment.querySelector("[data-format-tools]")) {

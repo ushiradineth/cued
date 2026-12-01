@@ -5,7 +5,7 @@ import { enqueue } from "../jobs/leases";
 import { Problem, requireValue } from "./errors";
 import { defaultPostOptions } from "./post-defaults";
 import type { Treatment } from "../render/treatment";
-import { geometryFor } from "./formats";
+import { geometryFor, selectedFormat } from "./formats";
 
 export type Clip = typeof clips.$inferSelect;
 export type Render = typeof renders.$inferSelect;
@@ -84,7 +84,12 @@ export function addClip(db: Db, value: typeof clips.$inferInsert, now: number) {
   );
 }
 
-export function treat(db: Db, id: string, treatment: Treatment) {
+export function treat(
+  db: Db,
+  id: string,
+  treatment: Treatment,
+  formatId?: string,
+) {
   return db.transaction(
     (tx) => {
       const clip = getClip(tx, id);
@@ -92,6 +97,11 @@ export function treat(db: Db, id: string, treatment: Treatment) {
         throw new Problem("This clip cannot be edited.", 409);
       const normalizeAudio = treatment.normalizeAudio ?? clip.normalizeAudio;
       const layout = treatment.preset === "format" ? treatment.layout : null;
+      const formatSource = layout
+        ? formatId === undefined
+          ? clip.formatSource
+          : selectedFormat(tx, formatId, clip.formatSource)
+        : null;
       const cropX =
         treatment.preset === "format" ? clip.cropX : treatment.cropX;
       if (layout) geometryFor(layout, clip);
@@ -100,8 +110,11 @@ export function treat(db: Db, id: string, treatment: Treatment) {
         clip.cropX === cropX &&
         JSON.stringify(clip.layout) === JSON.stringify(layout) &&
         clip.normalizeAudio === normalizeAudio
-      )
+      ) {
+        if (JSON.stringify(clip.formatSource) !== JSON.stringify(formatSource))
+          tx.update(clips).set({ formatSource }).where(eq(clips.id, id)).run();
         return clip.version;
+      }
       const now = Date.now();
       const existing = currentRender(tx, clip);
       if (
@@ -126,6 +139,7 @@ export function treat(db: Db, id: string, treatment: Treatment) {
           preset: treatment.preset,
           cropX,
           layout,
+          formatSource,
           normalizeAudio,
           version: clip.version + 1,
           approvedVersion: null,

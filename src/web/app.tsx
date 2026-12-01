@@ -1,6 +1,16 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
-import { and, asc, desc, eq, gt, gte, isNotNull, lt } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  gte,
+  isNotNull,
+  isNull,
+  lt,
+} from "drizzle-orm";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { z } from "zod";
@@ -25,18 +35,22 @@ import {
 } from "../domain/clips";
 import { Problem } from "../domain/errors";
 import {
+  displayedFormat,
   formatAction,
   listVideoFormats,
   writeVideoFormat,
 } from "../domain/formats";
 import {
+  deletePostTemplate,
   getPost,
-  listCaptionTemplates,
+  getPostTemplate,
+  listPostTemplates,
   Posts,
   postViews,
-  sharedCaptionText,
-  templateName,
+  savePostTemplate,
+  templateFromClip,
 } from "../domain/posts";
+import { sharedCaptionText, templateName } from "../domain/post-settings";
 import { localDate, localToMillis, plusDays, weekOf } from "../domain/time";
 import { AccountVault, instagramGrantExpired } from "../jobs/accounts";
 import { linksActive, safeMessage } from "../jobs/publisher";
@@ -59,6 +73,7 @@ import {
 } from "./actions";
 import { calendarPeriod, monthPath, weekPath } from "./calendar-model";
 import { Calendar, type AutoFill } from "./calendar";
+import { FormatsPage } from "./formats-page";
 import {
   canRenderTreated,
   queueModel,
@@ -67,6 +82,7 @@ import {
 } from "./queue-model";
 import { queueCounts, systemJobs } from "./system-model";
 import { SystemPage } from "./system";
+import { readTemplateForm, templatePageUrl, TemplatesPage } from "./templates";
 import { ClipPage, ErrorPage, Queue, type ClipProps } from "./views";
 const geometryScript = browserGeometry();
 
@@ -260,7 +276,9 @@ export function createApp(
     switch (a.action) {
       case "treat":
         return {
-          versions: a.ids.map((id) => treat(db, id, a)),
+          versions: a.ids.map((id) =>
+            treat(db, id, a, a.preset === "format" ? a.formatId : undefined),
+          ),
         };
       case "render":
         return { jobs: a.ids.map(renderClip) };
@@ -275,6 +293,7 @@ export function createApp(
           captionSource: a.captionSource,
           options: a.options,
           consentProof: a.consentProof,
+          draftVersion: a.draftVersion,
         });
         break;
       case "schedule":
@@ -329,23 +348,29 @@ export function createApp(
       publishing: counts.publish.active,
     };
   };
+  const framesFor = (id: string) =>
+    [0, 1, 2, 3, 4].filter((frame) => existsSync(media.thumb(id, frame)));
   const viewClip = async (id: string): Promise<ClipProps> => {
     const record = getClip(db, id);
     const clip = clipSummary(db, record);
     const render = currentRender(db, record);
+    const formats = listVideoFormats(db);
     const data = {
       clip,
       posts: postViews(db, id),
       sharedCaption: record.sharedCaption,
       layout: record.layout,
-      formats: listVideoFormats(db),
-      templates: listCaptionTemplates(db),
+      formats,
+      formatSource: displayedFormat(
+        formats,
+        record.formatSource,
+        record.layout,
+      ),
+      templates: listPostTemplates(db),
       timeZone: config.timeZone,
       health: operatorHealth(),
       fps: record.fps,
-      frames: clip.hasOriginal
-        ? [0, 1, 2, 3, 4].filter((frame) => existsSync(media.thumb(id, frame)))
-        : [],
+      frames: clip.hasOriginal ? framesFor(id) : [],
       sourceAvailable: clip.hasOriginal && existsSync(media.original(id)),
       exportAvailable:
         clip.hasExport && existsSync(media.exportPath(id, clip.version)),
@@ -440,6 +465,49 @@ export function createApp(
     ),
   );
   app.get("/system", (c) => c.html(<SystemPage {...systemPage()} />));
+  app.get("/templates", (c) => {
+    const id = clipId.optional().parse(c.req.query("clip"));
+    const clip = id ? getClip(db, id) : undefined;
+    const active = templateName.optional().parse(c.req.query("name"));
+    const value = active
+      ? getPostTemplate(db, active)
+      : clip
+        ? templateFromClip(db, clip)
+        : undefined;
+    return c.html(
+      <TemplatesPage
+        clip={clip}
+        active={active}
+        value={value}
+        templates={listPostTemplates(db)}
+        notice={c.req.query("saved") === "1" ? "Template saved." : undefined}
+      />,
+    );
+  });
+  app.get("/formats", (c) => {
+    const id = clipId.optional().parse(c.req.query("clip"));
+    const choices = db
+      .select({ id: clips.id, originalName: clips.originalName })
+      .from(clips)
+      .where(and(isNull(clips.originalPurgedAt), isNull(clips.rejectedAt)))
+      .orderBy(desc(clips.createdAt), asc(clips.id))
+      .all()
+      .filter((clip) => existsSync(media.original(clip.id)));
+    const selected = choices.find((clip) => clip.id === id) ?? choices[0];
+    const record = selected && getClip(db, selected.id);
+    const reference = record && {
+      clip: clipSummary(db, record),
+      layout: record.layout,
+      frames: framesFor(record.id),
+    };
+    return c.html(
+      <FormatsPage
+        clips={choices}
+        reference={reference}
+        formats={listVideoFormats(db)}
+      />,
+    );
+  });
   app.get("/static/app.css", (c) =>
     c.body(css, 200, { "Content-Type": "text/css; charset=utf-8" }),
   );
@@ -561,26 +629,8 @@ export function createApp(
             sharedCaptionText.parse(form.get("sharedCaption")),
           );
           break;
-        case "save_template":
-          schedule.saveSharedCaption(
-            id,
-            sharedCaptionText.parse(form.get("sharedCaption")),
-            {
-              saveAs: templateName.parse(form.get("templateName")),
-              youtubeTitle:
-                z
-                  .string()
-                  .trim()
-                  .max(100)
-                  .parse(form.get("templateYoutubeTitle") ?? "") || null,
-            },
-          );
-          break;
         case "apply_template":
           schedule.applyTemplate(id, templateName.parse(form.get("template")));
-          break;
-        case "delete_template":
-          schedule.deleteTemplate(templateName.parse(form.get("template")));
           break;
         default:
           throw new Problem("Choose a draft action.");
@@ -599,7 +649,44 @@ export function createApp(
     }
     return c.redirect(`/clips/${id}#shared-draft`, 303);
   });
-  app.post("/ui/clips/:id/formats", async (c) => {
+  app.post("/ui/templates", async (c) => {
+    const form = await parseForm(c);
+    const id = clipId.optional().parse(form.get("clip") ?? undefined);
+    const clip = id ? getClip(db, id) : undefined;
+    const active = templateName
+      .optional()
+      .parse(form.get("original") ?? undefined);
+    try {
+      if (form.get("action") === "delete" && active) {
+        deletePostTemplate(db, active);
+        return c.redirect(templatePageUrl(id), 303);
+      }
+      if (form.get("action") !== "save")
+        throw new Problem("Choose a template action.");
+      const fields = readTemplateForm(form);
+      savePostTemplate(db, fields, active);
+      return c.redirect(templatePageUrl(id, fields.name, true), 303);
+    } catch (issue) {
+      const failure = formIssue(issue);
+      const templates = listPostTemplates(db);
+      const value =
+        active && templates.some(({ name }) => name === active)
+          ? getPostTemplate(db, active)
+          : undefined;
+      return c.html(
+        <TemplatesPage
+          clip={clip}
+          active={active}
+          value={value}
+          templates={templates}
+          submitted={form}
+          issue={failure.text}
+        />,
+        failure.status,
+      );
+    }
+  });
+  app.post("/ui/formats/:id", async (c) => {
     try {
       const clip = getClip(db, clipId.parse(c.req.param("id")));
       const action = formatAction.parse(await parseJson(c));

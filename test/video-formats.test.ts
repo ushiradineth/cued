@@ -6,6 +6,7 @@ import { z } from "zod";
 import { loadConfig } from "../src/config";
 import { openDb } from "../src/db/client";
 import { addClip, currentRender, getClip } from "../src/domain/clips";
+import { displayedFormat, listVideoFormats } from "../src/domain/formats";
 import { getPost } from "../src/domain/posts";
 import { MediaStore } from "../src/media/store";
 import {
@@ -66,8 +67,8 @@ test("video formats are reusable copies and only a capable worker claims a custo
       body: JSON.stringify(data),
     });
   const lib = (clipId: string, data: object) =>
-    api(`/ui/clips/${clipId}/formats`, data);
-  const apply = (clipId: string, chosen: unknown) =>
+    api(`/ui/formats/${clipId}`, data);
+  const apply = (clipId: string, chosen: unknown, formatId?: string) =>
     app.request(`/ui/clips/${clipId}`, {
       method: "POST",
       headers: { Authorization: `Bearer ${config.apiToken}` },
@@ -75,6 +76,7 @@ test("video formats are reusable copies and only a capable worker claims a custo
         action: "treat",
         preset: "format",
         layout: JSON.stringify(chosen),
+        ...(formatId === undefined ? {} : { formatId }),
       }),
     });
   try {
@@ -112,6 +114,25 @@ test("video formats are reusable copies and only a capable worker claims a custo
       title: "",
       status: "draft",
     });
+    expect(
+      displayedFormat(listVideoFormats(db), v2.formatSource, v2.layout)?.name,
+    ).toBe("Clutch");
+    expect((await apply(id, format.layout, "")).status).toBe(303);
+    const detached = getClip(db, id);
+    expect(detached.version).toBe(2);
+    expect(
+      displayedFormat(
+        listVideoFormats(db),
+        detached.formatSource,
+        detached.layout,
+      ),
+    ).toBeNull();
+    // A clip saved before provenance existed can be linked without triggering another render.
+    expect((await apply(id, format.layout, format.id)).status).toBe(303);
+    expect(getClip(db, id)).toMatchObject({
+      version: 2,
+      formatSource: { id: format.id, name: "Clutch" },
+    });
 
     const next = { ...layout, overlay: null };
     expect(
@@ -125,18 +146,29 @@ test("video formats are reusable copies and only a capable worker claims a custo
       ).status,
     ).toBe(200);
     const other = ingest(true);
-    expect((await apply(other, next)).status).toBe(303);
+    expect((await apply(other, next, format.id)).status).toBe(303);
     expect(getClip(db, other)).toMatchObject({
       preset: "format",
       version: 2,
       normalizeAudio: true,
       layout: next,
+      formatSource: { id: format.id, name: "Updated clutch" },
     });
     expect((await lib(other, { action: "delete", id: format.id })).status).toBe(
       200,
     );
     expect(currentRender(db, v2)?.layout).toEqual(layout);
     expect(currentRender(db, getClip(db, other))?.layout).toEqual(next);
+    expect(getClip(db, id).formatSource).toEqual({
+      id: format.id,
+      name: "Clutch",
+    });
+    expect(getClip(db, other).formatSource).toEqual({
+      id: format.id,
+      name: "Updated clutch",
+    });
+    expect((await apply(other, next, format.id)).status).toBe(303);
+    expect(getClip(db, other).version).toBe(2);
 
     const plain = ingest();
     const claim = async (

@@ -1,7 +1,11 @@
 import { asc, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client";
-import { videoFormats } from "../db/schema";
+import {
+  videoFormats,
+  type FormatReference,
+  type FormatSource,
+} from "../db/schema";
 import {
   formatGeometry,
   units,
@@ -84,7 +88,7 @@ const starterFormats = [
   },
 ] satisfies { id: string; name: string; layout: VideoLayout }[];
 
-export function listVideoFormats(db: Db) {
+export function listVideoFormats(db: Pick<Db, "select">) {
   return [
     ...starterFormats.map((format) => ({ ...format, editable: false })),
     ...db
@@ -94,6 +98,40 @@ export function listVideoFormats(db: Db) {
       .all()
       .map((format) => ({ ...format, editable: true })),
   ];
+}
+export function displayedFormat(
+  choices: ReturnType<typeof listVideoFormats>,
+  source: FormatSource | null,
+  layout: VideoLayout | null,
+): FormatReference | null {
+  if (source)
+    return source.id === null
+      ? null
+      : (choices.find(({ id }) => id === source.id) ?? source);
+  if (!layout) return null;
+  const matching = choices.filter(
+    (choice) =>
+      choice.editable &&
+      JSON.stringify(choice.layout) === JSON.stringify(layout),
+  );
+  return matching.length === 1 ? matching[0] : null;
+}
+
+export function selectedFormat(
+  db: Pick<Db, "select">,
+  id: string,
+  previous: FormatSource | null,
+): FormatSource {
+  if (!id) return { id: null };
+  const source =
+    listVideoFormats(db).find((format) => format.id === id) ??
+    (previous?.id === id ? previous : null);
+  if (!source)
+    throw new Problem(
+      "That video format is no longer available. Pick a format again.",
+      409,
+    );
+  return { id: source.id, name: source.name };
 }
 
 export function geometryFor(layout: VideoLayout, size: Size) {

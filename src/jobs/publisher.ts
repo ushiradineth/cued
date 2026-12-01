@@ -5,7 +5,7 @@ import type { Db } from "../db/client";
 import { attempts, jobs, posts } from "../db/schema";
 import { getClip, readyRender } from "../domain/clips";
 import { Problem } from "../domain/errors";
-import { optionsSchema } from "../domain/posts";
+import { optionsSchema } from "../domain/post-settings";
 import { signedPath } from "../media/links";
 import type { MediaStore } from "../media/store";
 import type { Adapter, Delivery, Outcome, Platform } from "../platforms/types";

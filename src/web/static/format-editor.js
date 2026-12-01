@@ -28,7 +28,7 @@ function point(event, element, size) {
   };
 }
 
-export function mountFormatEditor(form, media, changed) {
+export function mountFormatEditor(form, media, changed = () => {}) {
   const tools = form.querySelector("[data-format-tools]");
   const canvas = media.querySelector("[data-format-canvas]");
   const ctx = canvas.getContext("2d");
@@ -37,17 +37,22 @@ export function mountFormatEditor(form, media, changed) {
   const feedBox = sourceBox.querySelector('[data-format-box="overlay"]');
   const source = media.querySelector("[data-source-video]");
   const poster = media.querySelector("[data-preview-image]");
+  const framePreview = media.querySelector("[data-vertical-preview]");
+  const emptyPreview = media.querySelector("[data-vertical-empty]");
   const exportVideo = media.querySelector("[data-export-video]");
   const exportButton = tools.querySelector("[data-format-export]");
   const label = media.querySelector("[data-vertical-label]");
   const fields = [...tools.querySelectorAll("[data-format-position]")];
   const layoutInput = form.elements.namedItem("layout");
+  const formatId = form.elements.namedItem("formatId");
   const select = tools.querySelector("[data-format-choice]");
+  const origin = tools.querySelector("[data-format-origin]");
   const saved = tools.querySelector("[data-format-saved]");
   const name = tools.querySelector("[data-format-name]");
   const status = tools.querySelector("[data-format-status]");
   const error = tools.querySelector("[data-format-error]");
   const hint = tools.querySelector("[data-format-hint]");
+  const adjustments = tools.querySelector(".format-adjust");
   const drawButtons = [...tools.querySelectorAll("[data-draw-crop]")];
   const libraryButtons = [...tools.querySelectorAll("[data-format-action]")];
   const saveTreatment = form.querySelector('[value="treat"]');
@@ -74,19 +79,23 @@ export function mountFormatEditor(form, media, changed) {
   let geometry;
   let active = false;
   let showExport = false;
+  let sourceEngaged = false;
   let drawing = null;
   let drag = null;
   let saving = false;
   const announce = (element, text = "") => {
+    if (!element) return;
     element.textContent = text;
     element.hidden = !text;
   };
   const isSaved = () => select.selectedOptions[0]?.parentElement === saved;
+  const isAdjusting = () => !adjustments || adjustments.open;
 
   function paint() {
     if (!active || showExport || !ctx) return;
-    const useVideo = source?.readyState >= 2 && !source.error;
     const still = poster?.complete && poster.naturalWidth > 0;
+    const useVideo =
+      source?.readyState >= 2 && !source.error && (sourceEngaged || !still);
     const frame = useVideo ? source : still ? poster : null;
     const fw = useVideo ? source.videoWidth : poster?.naturalWidth;
     const fh = useVideo ? source.videoHeight : poster?.naturalHeight;
@@ -123,6 +132,7 @@ export function mountFormatEditor(form, media, changed) {
     draw(geometry.gameplay);
     if (geometry.overlay) {
       draw(geometry.overlay);
+      if (!isAdjusting()) return;
       const rect = geometry.overlay.output;
       ctx.strokeStyle = "#fff";
       ctx.lineWidth = 2;
@@ -141,6 +151,8 @@ export function mountFormatEditor(form, media, changed) {
     canvas.hidden = !active || showExport;
     sourceBox.hidden = !active;
     if (active) {
+      if (framePreview) framePreview.hidden = true;
+      if (emptyPreview) emptyPreview.hidden = true;
       if (exportVideo) {
         exportVideo.hidden = !showExport;
         if (!showExport) exportVideo.pause();
@@ -149,15 +161,17 @@ export function mountFormatEditor(form, media, changed) {
         ? `saved export v${exportVideo.dataset.version}`
         : "format preview";
     }
-    exportButton.hidden = !exportVideo;
-    exportButton.textContent = showExport
-      ? "Show format preview"
-      : "Show saved export";
+    if (exportButton) {
+      exportButton.hidden = !exportVideo;
+      exportButton.textContent = showExport
+        ? "Show format preview"
+        : "Show saved export";
+    }
     paint();
   }
 
   function buttons() {
-    select.disabled = name.disabled = saving;
+    if (name) select.disabled = name.disabled = saving;
     for (const button of libraryButtons) {
       const action = button.dataset.formatAction;
       button.disabled =
@@ -169,6 +183,14 @@ export function mountFormatEditor(form, media, changed) {
 
   function apply({ notify = true } = {}) {
     layoutInput.value = JSON.stringify(layout);
+    formatId.value = select.value;
+    const savedLayout = select.selectedOptions[0]?.dataset.layout;
+    announce(
+      origin,
+      savedLayout && savedLayout !== layoutInput.value
+        ? "Adjusted for this clip. The saved format is unchanged."
+        : "",
+    );
     try {
       geometry = formatGeometry(layout, size);
       announce(error);
@@ -196,7 +218,7 @@ export function mountFormatEditor(form, media, changed) {
         geometry?.source ?? { width: units, height: units },
       );
     tools.querySelector("[data-overlay-actions]").hidden = !layout.overlay;
-    if (active) saveTreatment.disabled = !geometry;
+    if (active && saveTreatment) saveTreatment.disabled = !geometry;
     buttons();
     preview();
     if (notify) changed();
@@ -210,6 +232,13 @@ export function mountFormatEditor(form, media, changed) {
     for (const button of drawButtons)
       button.setAttribute("aria-pressed", "false");
   }
+  function redrawTools() {
+    canvas.toggleAttribute("data-adjusting", isAdjusting());
+    if (!isAdjusting()) stopDrawing();
+    paint();
+  }
+  adjustments?.addEventListener("toggle", redrawTools);
+  redrawTools();
 
   for (const button of drawButtons)
     button.addEventListener("click", () => {
@@ -257,7 +286,8 @@ export function mountFormatEditor(form, media, changed) {
     apply();
   });
   canvas.addEventListener("pointerdown", (event) => {
-    if (!geometry || !event.isPrimary || event.button !== 0) return;
+    if (!geometry || !isAdjusting() || !event.isPrimary || event.button !== 0)
+      return;
     const p = point(event, canvas, verticalSize);
     const feed = geometry.overlay?.output;
     if (feed && hit(p, feed)) {
@@ -357,7 +387,7 @@ export function mountFormatEditor(form, media, changed) {
     showExport = false;
     apply();
   });
-  exportButton.addEventListener("click", () => {
+  exportButton?.addEventListener("click", () => {
     showExport = !showExport;
     if (showExport) {
       stopDrawing();
@@ -369,7 +399,8 @@ export function mountFormatEditor(form, media, changed) {
   select.addEventListener("change", () => {
     const option = select.selectedOptions[0];
     if (option.dataset.layout) layout = JSON.parse(option.dataset.layout);
-    name.value = isSaved() ? option.textContent : "";
+    else if (option.value || name) layout = initial();
+    if (name) name.value = isSaved() ? option.textContent : "";
     announce(status);
     stopDrawing();
     showExport = false;
@@ -430,6 +461,7 @@ export function mountFormatEditor(form, media, changed) {
             action === "save" ? "Format saved." : "Format updated.",
           );
         }
+        apply();
       } catch (issue) {
         announce(error, issue.message);
       } finally {
@@ -449,18 +481,27 @@ export function mountFormatEditor(form, media, changed) {
     playbackEvent,
     playbackEvent === "play" ? frameTick : paint,
   );
-  for (const event of ["loadeddata", "seeked", "error"])
+  for (const event of ["play", "seeked"])
+    source?.addEventListener(event, () => {
+      sourceEngaged = true;
+      paint();
+    });
+  for (const event of ["loadeddata", "error"])
     source?.addEventListener(event, paint);
   poster?.addEventListener("load", paint);
   form.addEventListener("reset", () =>
     setTimeout(() => {
       layout = initial();
+      if (name)
+        name.value = isSaved() ? select.selectedOptions[0].textContent : "";
       stopDrawing();
       showExport = false;
       apply();
     }, 0),
   );
-  media.querySelector("[data-custom-format-option]").hidden = false;
+  const formatOption = media.querySelector("[data-custom-format-option]");
+  if (formatOption) formatOption.hidden = false;
+  if (name && isSaved()) name.value = select.selectedOptions[0].textContent;
   return {
     setActive(value) {
       if (value === active) return;
@@ -471,7 +512,8 @@ export function mountFormatEditor(form, media, changed) {
       else {
         canvas.hidden = true;
         sourceBox.hidden = true;
-        saveTreatment.disabled = false;
+        if (emptyPreview) emptyPreview.hidden = false;
+        if (saveTreatment) saveTreatment.disabled = false;
         for (const input of fields) input.disabled = true;
       }
     },

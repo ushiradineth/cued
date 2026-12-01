@@ -8,60 +8,31 @@ import {
   isNotNull,
   isNull,
   lt,
-  ne,
 } from "drizzle-orm";
-import { z } from "zod";
 import { createHash } from "node:crypto";
 import type { Db } from "../db/client";
-import { attempts, captionTemplates, clips, jobs, posts } from "../db/schema";
+import { attempts, clips, jobs, posts, postTemplates } from "../db/schema";
 import { enqueue } from "../jobs/leases";
 import { MiB } from "../media/store";
 import type { Options, Platform } from "../platforms/types";
 import { currentRender, getClip } from "./clips";
 import { Problem, requireValue } from "./errors";
 import { defaultPostOptions } from "./post-defaults";
+import {
+  draftOptionsSchema,
+  optionsSchema,
+  tiktokVisibility,
+  type TemplateDrafts,
+  youtubeVisibility,
+} from "./post-settings";
 import { localDate, localDateTime, localToMillis, plusDays } from "./time";
 
-export const optionsSchema = z.object({
-  privacy: z.string().max(30).optional(),
-  madeForKids: z.boolean().optional(),
-  comments: z.boolean().optional(),
-  duet: z.boolean().optional(),
-  stitch: z.boolean().optional(),
-  shareToFeed: z.boolean().optional(),
-  consent: z.boolean().optional(),
-});
-export const youtubeVisibility = z.enum(["public", "unlisted", "private"]);
-const draftOptionsSchema = {
-  youtube: optionsSchema
-    .pick({ madeForKids: true })
-    .extend({ privacy: youtubeVisibility.optional() })
-    .strict(),
-  instagram: optionsSchema.pick({ shareToFeed: true }).strict(),
-  tiktok: optionsSchema
-    .pick({ comments: true, duet: true, stitch: true, consent: true })
-    .extend({
-      privacy: z
-        .enum([
-          "",
-          "PUBLIC_TO_EVERYONE",
-          "MUTUAL_FOLLOW_FRIENDS",
-          "FOLLOWER_OF_CREATOR",
-          "SELF_ONLY",
-        ])
-        .optional(),
-    })
-    .strict(),
-};
 export function tiktokConsentProof(text: string) {
   return createHash("sha256")
     .update(text.replace(/\r\n?/g, "\n"))
     .digest("hex");
 }
 export type Post = typeof posts.$inferSelect;
-export const sharedCaptionLimit = 2200;
-export const sharedCaptionText = z.string().max(sharedCaptionLimit);
-export const templateName = z.string().trim().min(1).max(64);
 const editStates: readonly Post["status"][] = ["draft", "cancelled"];
 
 export function isEditablePost(post: Pick<Post, "status">) {
@@ -75,12 +46,113 @@ function optionsFor(post: Pick<Post, "platform" | "options">): Options {
   };
 }
 
-export function listCaptionTemplates(db: Db) {
+export function listPostTemplates(db: Db) {
   return db
-    .select({ name: captionTemplates.name })
-    .from(captionTemplates)
-    .orderBy(asc(captionTemplates.name))
+    .select({ name: postTemplates.name })
+    .from(postTemplates)
+    .orderBy(asc(postTemplates.name))
     .all();
+}
+export function getPostTemplate(db: Pick<Db, "select">, name: string) {
+  return requireValue(
+    db.select().from(postTemplates).where(eq(postTemplates.name, name)).get(),
+    "Post template not found.",
+  );
+}
+
+export function savePostTemplate(
+  db: Db,
+  fields: { name: string; caption: string; drafts: TemplateDrafts },
+  original?: string,
+) {
+  db.transaction(
+    (tx) => {
+      const previous =
+        original === undefined ? null : getPostTemplate(tx, original);
+      if (
+        fields.name !== original &&
+        tx
+          .select({ name: postTemplates.name })
+          .from(postTemplates)
+          .where(eq(postTemplates.name, fields.name))
+          .get()
+      )
+        throw new Problem("A post template already has this name.", 409);
+      if (!previous) {
+        tx.insert(postTemplates).values(fields).run();
+        return;
+      }
+      tx.update(postTemplates)
+        .set({
+          ...fields,
+          youtubeTitle: fields.drafts.youtube ? null : previous.youtubeTitle,
+        })
+        .where(eq(postTemplates.name, previous.name))
+        .run();
+    },
+    { behavior: "immediate" },
+  );
+}
+
+export function deletePostTemplate(db: Db, name: string) {
+  db.delete(postTemplates).where(eq(postTemplates.name, name)).run();
+}
+
+export function templateFromClip(
+  db: Db,
+  clip: Pick<ReturnType<typeof getClip>, "id" | "sharedCaption">,
+) {
+  const drafts: TemplateDrafts = {};
+  const rows = db
+    .select()
+    .from(posts)
+    .where(and(eq(posts.clipId, clip.id), inArray(posts.status, editStates)))
+    .all();
+  for (const post of rows) {
+    const caption = post.captionOverride ? post.caption : null;
+    const options = optionsFor(post);
+    switch (post.platform) {
+      case "youtube":
+        drafts.youtube = {
+          title: post.title,
+          caption,
+          options: {
+            privacy:
+              youtubeVisibility.safeParse(options.privacy).data ??
+              defaultPostOptions.youtube.privacy,
+            madeForKids:
+              options.madeForKids ?? defaultPostOptions.youtube.madeForKids,
+          },
+        };
+        break;
+      case "instagram":
+        drafts.instagram = {
+          caption,
+          options: {
+            shareToFeed:
+              options.shareToFeed ?? defaultPostOptions.instagram.shareToFeed,
+          },
+        };
+        break;
+      case "tiktok":
+        drafts.tiktok = {
+          title: post.title,
+          caption,
+          preferences:
+            options.privacy || !post.tiktokPreferences
+              ? {
+                  privacy:
+                    tiktokVisibility.safeParse(options.privacy).data ?? "",
+                  comments: !!options.comments,
+                  duet: !!options.duet,
+                  stitch: !!options.stitch,
+                }
+              : post.tiktokPreferences,
+        };
+        break;
+    }
+  }
+  return { name: "", caption: clip.sharedCaption, drafts, youtubeTitle: null };
 }
 export function getPost(
   db: Pick<Db, "select">,
@@ -116,6 +188,8 @@ export function postViews(db: Db, clipId: string) {
       title: p.title,
       caption: p.caption,
       captionOverride: p.captionOverride,
+      tiktokPreferences: isEditablePost(p) ? p.tiktokPreferences : null,
+      updatedAt: p.updatedAt,
       options: isEditablePost(p)
         ? optionsFor(p)
         : optionsSchema.parse(JSON.parse(p.options)),
@@ -206,12 +280,21 @@ export class Posts {
       options?: Options;
       captionSource?: "shared" | "override";
       consentProof?: string;
+      draftVersion?: number;
     },
   ) {
     this.db.transaction(
       (tx) => {
         const row = getPost(tx, id, platform);
         editable(row);
+        if (
+          fields.draftVersion !== undefined &&
+          fields.draftVersion !== row.updatedAt
+        )
+          throw new Problem(
+            "This draft changed in another tab. Review the saved draft before editing it again.",
+            409,
+          );
         const { options, captionSource, caption, title, consentProof } = fields;
         const follows = captionSource === "shared";
         const selectedCaption = follows
@@ -240,7 +323,7 @@ export class Posts {
                 row.captionOverride),
             options: JSON.stringify(next),
             status: "draft",
-            updatedAt: Date.now(),
+            updatedAt: Math.max(Date.now(), row.updatedAt + 1),
           })
           .where(eq(posts.id, row.id))
           .run();
@@ -249,98 +332,81 @@ export class Posts {
     );
   }
 
-  saveSharedCaption(
-    clipId: string,
-    caption: string,
-    {
-      saveAs,
-      youtubeTitle,
-    }: { saveAs?: string; youtubeTitle?: string | null } = {},
-  ) {
-    if (saveAs && !caption.trim())
-      throw new Problem("Enter a caption before saving a template.");
-    this.db.transaction(
-      (tx) => {
-        getClip(tx, clipId);
-        if (saveAs)
-          tx.insert(captionTemplates)
-            .values({
-              name: saveAs,
-              caption,
-              youtubeTitle: youtubeTitle ?? null,
-            })
-            .onConflictDoUpdate({
-              target: captionTemplates.name,
-              set: { caption, youtubeTitle: youtubeTitle ?? null },
-            })
-            .run();
-        tx.update(clips)
-          .set({ sharedCaption: caption })
-          .where(eq(clips.id, clipId))
-          .run();
-        const followers = tx
-          .select()
-          .from(posts)
-          .where(
-            and(
-              eq(posts.clipId, clipId),
-              eq(posts.captionOverride, false),
-              inArray(posts.status, editStates),
-              ne(posts.caption, caption),
-            ),
-          )
-          .all();
-        const now = Date.now();
-        if (youtubeTitle)
-          tx.update(posts)
-            .set({ title: youtubeTitle, updatedAt: now })
-            .where(
-              and(
-                eq(posts.clipId, clipId),
-                eq(posts.platform, "youtube"),
-                eq(posts.title, ""),
-                inArray(posts.status, editStates),
-              ),
-            )
-            .run();
-        for (const post of followers) {
-          const options = optionsFor(post);
-          tx.update(posts)
-            .set({
-              caption,
-              options:
-                post.platform === "tiktok" && options.consent
-                  ? JSON.stringify({ ...options, consent: false })
-                  : undefined,
-              updatedAt: now,
-            })
-            .where(eq(posts.id, post.id))
-            .run();
-        }
-      },
-      { behavior: "immediate" },
-    );
-  }
-
-  applyTemplate(clipId: string, name: string) {
-    const template = requireValue(
-      this.db
-        .select()
-        .from(captionTemplates)
-        .where(eq(captionTemplates.name, name))
-        .get(),
-      "Caption template not found.",
-    );
-    this.saveSharedCaption(clipId, template.caption, {
-      youtubeTitle: template.youtubeTitle,
+  saveSharedCaption(clipId: string, caption: string) {
+    this.db.transaction((tx) => this.writeDrafts(tx, clipId, { caption }), {
+      behavior: "immediate",
     });
   }
 
-  deleteTemplate(name: string) {
-    this.db
-      .delete(captionTemplates)
-      .where(eq(captionTemplates.name, name))
+  private writeDrafts(
+    tx: Writer,
+    clipId: string,
+    {
+      caption,
+      youtubeTitle,
+      drafts,
+    }: {
+      caption: string;
+      youtubeTitle?: string | null;
+      drafts?: TemplateDrafts | null;
+    },
+  ) {
+    getClip(tx, clipId);
+    tx.update(clips)
+      .set({ sharedCaption: caption })
+      .where(eq(clips.id, clipId))
       .run();
+    const editableRows = tx
+      .select()
+      .from(posts)
+      .where(and(eq(posts.clipId, clipId), inArray(posts.status, editStates)))
+      .all();
+    for (const post of editableRows) {
+      const draft = drafts?.[post.platform];
+      const updatedAt = Math.max(Date.now(), post.updatedAt + 1);
+      if (draft) {
+        tx.update(posts)
+          .set({
+            title: "title" in draft ? draft.title : undefined,
+            caption: draft.caption ?? caption,
+            captionOverride: draft.caption !== null,
+            options: JSON.stringify("options" in draft ? draft.options : {}),
+            tiktokPreferences:
+              "preferences" in draft ? draft.preferences : undefined,
+            updatedAt,
+          })
+          .where(eq(posts.id, post.id))
+          .run();
+        continue;
+      }
+      const nextCaption =
+        !post.captionOverride && post.caption !== caption ? caption : undefined;
+      const title =
+        post.platform === "youtube" && !post.title && youtubeTitle
+          ? youtubeTitle
+          : undefined;
+      if (nextCaption === undefined && title === undefined) continue;
+      const options = optionsFor(post);
+      tx.update(posts)
+        .set({
+          caption: nextCaption,
+          title,
+          options:
+            post.platform === "tiktok" && options.consent
+              ? JSON.stringify({ ...options, consent: false })
+              : undefined,
+          updatedAt,
+        })
+        .where(eq(posts.id, post.id))
+        .run();
+    }
+  }
+
+  applyTemplate(clipId: string, name: string) {
+    this.db.transaction(
+      (tx) => this.writeDrafts(tx, clipId, getPostTemplate(tx, name)),
+      { behavior: "immediate" },
+    );
   }
 
   private renderFor(tx: Writer, post: Post) {

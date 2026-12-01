@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { loadConfig } from "../src/config";
 import { openDb } from "../src/db/client";
-import { posts } from "../src/db/schema";
+import { posts, postTemplates } from "../src/db/schema";
 import { addClip, currentRender, getClip } from "../src/domain/clips";
 import { getPost } from "../src/domain/posts";
 import { MediaStore } from "../src/media/store";
@@ -107,16 +107,13 @@ test("shared captions and templates update editable followers, not overrides or 
       .where(eq(posts.id, instagram().id))
       .run();
     const pinned = instagram();
-    expect(
-      (
-        await post(shared, {
-          action: "save_template",
-          templateName: "Clutch",
-          sharedCaption: "Final round #clutch",
-          templateYoutubeTitle: "Last round",
-        })
-      ).status,
-    ).toBe(303);
+    db.insert(postTemplates)
+      .values({
+        name: "Clutch",
+        caption: "Final round #clutch",
+        youtubeTitle: "Last round",
+      })
+      .run();
     const other = ingest("second.mp4");
     const otherUrl = `/ui/clips/${other}/draft`;
     expect(
@@ -210,7 +207,7 @@ test("shared captions and templates update editable followers, not overrides or 
     ).toBe(303);
     expect(JSON.parse(tiktok().options).consent).toBe(true);
     expect(
-      (await post(otherUrl, { action: "delete_template", template: "Clutch" }))
+      (await post("/ui/templates", { action: "delete", original: "Clutch" }))
         .status,
     ).toBe(303);
     expect(

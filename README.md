@@ -9,15 +9,15 @@ You need [Bun](https://bun.com/) 1.3.13 or later, plus `ffmpeg` and `ffprobe` on
 1. Run `bun install --frozen-lockfile`. Copy `.env.example` to `.env`, restrict it to your user (`chmod 600 .env`), and fill the three required secrets. Generate each separately with `openssl rand -hex 32`.
 2. Run `bun run start`. Open `http://127.0.0.1:7432` and sign in as `admin` with `SHUCLIPS_API_TOKEN` as the password.
 3. In a second terminal, run `bun run worker`. Drop videos on Queue or choose files. **Blur fit** keeps the whole frame and HUD; **Crop** fills 9:16. **Normalize volume** is on for new clips. Saving a changed treatment creates a new export without touching the source. Exports keep the first audio track, if present, and the source frame rate up to 60 fps. Existing export versions retain their original audio treatment.
-4. Review and approve the export. Save a **Shared caption** or apply a **Caption template** in Clip. Use the platform tabs for titles, options and caption overrides. Queued and published posts keep their saved text and export. Choose **Publish now** or schedule a date and time. Use Calendar to move a slot or fill daily slots for approved clips.
+4. Review and approve the export. Set a **Shared caption** and use the platform tabs for titles, options and caption overrides. Create reusable settings on **Templates**, or follow **Manage templates** from a clip to start from its saved drafts. Apply a saved template in Clip. TikTok preferences are shown on apply, but the post’s visibility, interactions and consent must be selected separately. Queued and published posts keep their settings and export. Choose **Publish now** or schedule a date and time. Use Calendar to move a slot or fill daily slots for approved clips.
 
 The server starts uploading at the slot in `SHUCLIPS_TIME_ZONE`; platform processing determines when the post becomes visible. By default, an unstarted slot missed by more than 15 minutes waits for a retry. Changing a treatment does not replace an export already scheduled. For unknown publish outcomes, verify the platform first and record the post URL in Clip. Automatic retries do not send a second final publish request when the first may have landed.
 
 ### Reuse a video layout
 
-1. In Clip → Treatment, choose **Custom format**. Load a starting point or use **Draw gameplay crop** to frame the action. Gameplay fills the width of the vertical export, with blur above and below.
+1. In **Formats**, choose a reference clip and load a starting point or use **Draw gameplay crop** to frame the action. Gameplay fills the width of the vertical export, with blur above and below.
 2. Use **Draw kill feed** to add an optional source crop. In the vertical preview, drag the feed to position it or resize it from its lower-right corner. Use **Center feed horizontally** to align it to the frame.
-3. Use **Save as format** to keep a reusable copy and **Save & render** to make an export for this clip. Loading, updating or deleting a saved format does not change an earlier render or a scheduled post. Caption templates are separate and only use the text you supply.
+3. Use **Save as format** to keep a reusable copy. In Clip → Treatment, choose **Custom format**, pick the saved format and select **Save & render**. **Adjust layout** changes the framing for that clip only. Updating or deleting a saved format does not change an earlier render or a scheduled post.
 
 Upgrade the worker along with the server. Older workers can still handle ordinary renders they support, but skip jobs that require normalization or custom formats they do not support.
 

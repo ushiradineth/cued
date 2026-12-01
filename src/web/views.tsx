@@ -3,11 +3,10 @@ import { raw } from "hono/html";
 import type { Child } from "hono/jsx";
 import {
   isEditablePost,
-  sharedCaptionLimit,
   tiktokConsentProof,
-  youtubeVisibility,
   type postViews,
 } from "../domain/posts";
+import { sharedCaptionLimit, youtubeVisibility } from "../domain/post-settings";
 import { sourceFormats } from "../media/source-format";
 import type { creatorInfo } from "../platforms/tiktok";
 import type { Options, Platform } from "../platforms/types";
@@ -32,6 +31,7 @@ export type ClipProps = {
   sharedCaption: string;
   layout: VideoLayout | null;
   formats: FormatChoices;
+  formatSource: { id: string; name: string } | null;
   templates: { name: string }[];
   draftError?: string | undefined;
   timeZone: string;
@@ -61,6 +61,8 @@ export const platforms: Platform[] = ["youtube", "tiktok", "instagram"];
 const pages = [
   { name: "Queue", href: "/" },
   { name: "Calendar", href: "/calendar" },
+  { name: "Templates", href: "/templates" },
+  { name: "Formats", href: "/formats" },
   { name: "System", href: "/system" },
 ] as const;
 
@@ -760,13 +762,13 @@ export function Queue({
   );
 }
 
-function Toggle({
+export function Toggle({
   name,
   label,
   checked,
   disabled,
 }: {
-  name: keyof Options | "normalizeAudio";
+  name: string;
   label: string;
   checked?: boolean | undefined;
   disabled?: boolean | undefined;
@@ -833,8 +835,34 @@ function SharedDraft({
       id="shared-draft"
       aria-labelledby="shared-draft-heading"
     >
-      <h2 id="shared-draft-heading">Shared caption</h2>
+      <div class="template-picker">
+        {templates.length > 0 && (
+          <form
+            class="toolbar template-apply"
+            method="post"
+            action={`${uiClipPath(clip.id)}/draft`}
+            data-template-apply=""
+          >
+            <label class="field">
+              Post template
+              <select name="template" required>
+                <option value="">Choose a template</option>
+                {templates.map(({ name }) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Action value="apply_template">Apply</Action>
+          </form>
+        )}
+        <a href={`/templates?clip=${clip.id}`}>
+          {templates.length ? "Manage templates" : "Create a post template"}
+        </a>
+      </div>
       <form class="stack" method="post" action={`${uiClipPath(clip.id)}/draft`}>
+        <h2 id="shared-draft-heading">Shared caption</h2>
         <p class="muted" id="shared-caption-hint">
           Used on all three platforms unless overridden. Queued and published
           posts keep their saved captions.
@@ -867,58 +895,6 @@ function SharedDraft({
             utf16
           />
         </div>
-        <details class="caption-templates" open={draftError ? true : undefined}>
-          <summary>Caption templates</summary>
-          <div class="stack">
-            {templates.length > 0 && (
-              <div class="stack">
-                <label class="field">
-                  Saved template
-                  <select name="template">
-                    <option value="">Choose a template</option>
-                    {templates.map(({ name }) => (
-                      <option key={name} value={name}>
-                        {name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <div class="toolbar">
-                  <Action value="apply_template" skipValidation>
-                    Apply template
-                  </Action>
-                  <button
-                    type="submit"
-                    name="action"
-                    value="delete_template"
-                    formnovalidate
-                    data-confirm-template-delete=""
-                  >
-                    Delete template
-                  </button>
-                </div>
-              </div>
-            )}
-            <label class="field">
-              Template name
-              <input name="templateName" type="text" maxlength={64} />
-            </label>
-            <label class="field">
-              YouTube title (optional)
-              <input name="templateYoutubeTitle" type="text" maxlength={100} />
-            </label>
-            <p class="muted">
-              A template title only fills an empty YouTube draft.
-            </p>
-            <p class="muted">
-              Save this caption and a reusable copy. Reusing a name updates that
-              template.
-            </p>
-            <div>
-              <Action value="save_template">Save caption as template</Action>
-            </div>
-          </div>
-        </details>
       </form>
     </section>
   );
@@ -950,6 +926,7 @@ function PostDraft({
       action={action}
       data-post-draft={platform}
     >
+      <input type="hidden" name="draftVersion" value={post.updatedAt} />
       {platform !== "instagram" && (
         <label class="field">
           <span>
@@ -1022,6 +999,24 @@ function PostDraft({
       )}
       {platform === "tiktok" && (
         <>
+          {post.tiktokPreferences && (
+            <div class="stack tiktok-template-preferences">
+              <p>
+                <strong>Saved TikTok preferences</strong>
+              </p>
+              <p class="muted">
+                {privacyNames[post.tiktokPreferences.privacy] ??
+                  "No visibility chosen"}{" "}
+                · Comments {post.tiktokPreferences.comments ? "on" : "off"} ·
+                Duet {post.tiktokPreferences.duet ? "on" : "off"} · Stitch{" "}
+                {post.tiktokPreferences.stitch ? "on" : "off"}
+              </p>
+              <p class="muted">
+                Choose the settings for this post below. Templates don’t carry
+                over TikTok posting consent.
+              </p>
+            </div>
+          )}
           <div class="stack">
             {creator?.nickname && (
               <p class="muted">Creator: {creator.nickname}</p>
@@ -1120,7 +1115,11 @@ function PostPanel({
     post.scheduledAt == null ? undefined : local(post.scheduledAt, timeZone);
   const editable = isEditablePost(post);
   const manual = ["manual", "needs_check"].includes(post.status);
-  const canDispatch = clip.approved && clip.hasExport && editable;
+  const hasApprovedExport = clip.approved && clip.hasExport;
+  const needsTikTokReview =
+    post.platform === "tiktok" &&
+    (!post.options.privacy || !post.options.consent);
+  const canDispatch = hasApprovedExport && !needsTikTokReview;
   return (
     <section
       id={post.platform}
@@ -1206,9 +1205,11 @@ function PostPanel({
           {editable && (
             <>
               <p class="muted">
-                {canDispatch
-                  ? "Schedule and publish use the saved draft."
-                  : "An approved export is needed to schedule or publish."}
+                {!hasApprovedExport
+                  ? "An approved export is needed to schedule or publish."
+                  : needsTikTokReview
+                    ? "Choose TikTok visibility and confirm music usage, then save the draft."
+                    : "Schedule and publish use the saved draft."}
               </p>
               <form id={scheduleId} method="post" action={action}>
                 <label class="field">
@@ -1234,7 +1235,7 @@ function PostPanel({
                 <Action value="publish_preview" disabled={!canDispatch}>
                   Publish now
                 </Action>
-                <Action value="manual" disabled={!canDispatch}>
+                <Action value="manual" disabled={!hasApprovedExport}>
                   Mark for manual posting
                 </Action>
               </form>
@@ -1293,6 +1294,178 @@ function PostPanel({
   );
 }
 
+export function ClipPreview({
+  clip,
+  frames,
+  sourceAvailable,
+  exportAvailable,
+  canFormat,
+}: Pick<
+  ClipProps,
+  "clip" | "frames" | "sourceAvailable" | "exportAvailable"
+> & { canFormat: boolean }) {
+  const path = clipPath(clip.id);
+  const posterFrame = frames.includes(2) ? 2 : frames[0];
+  const poster =
+    posterFrame === undefined ? undefined : `${path}/thumb/${posterFrame}`;
+  return (
+    <section class="clip-players" aria-label="Video preview">
+      <div class="clip-source">
+        <p class="muted">
+          Source · {clip.width}×{clip.height}
+        </p>
+        <div
+          class="clip-source-picture"
+          style={`--source-ratio:${clip.width / clip.height}`}
+        >
+          {sourceAvailable ? (
+            <>
+              <video
+                controls
+                playsinline
+                preload="metadata"
+                src={`${path}/media/original`}
+                poster={poster}
+                aria-label="Original video"
+                data-source-video=""
+              ></video>
+              {poster && (
+                <img
+                  src={poster}
+                  alt="Source frame"
+                  data-source-still=""
+                  hidden
+                />
+              )}
+              <span class="crop-window" aria-hidden="true" hidden></span>
+            </>
+          ) : (
+            <span class="clip-media-empty queue-mono">
+              Original unavailable
+            </span>
+          )}
+          {canFormat && (
+            <div
+              class="format-source"
+              data-format-source=""
+              hidden
+              aria-hidden="true"
+            >
+              <span data-format-box="gameplay"></span>
+              <span data-format-box="overlay" hidden></span>
+            </div>
+          )}
+        </div>
+        {sourceAvailable && (
+          <div class="clip-source-note" data-source-note="" hidden>
+            <p class="muted">
+              This browser can’t play the original. Use the preview frames or
+              the MP4 export.
+            </p>
+            <a href={`${path}/media/original`} download={clip.originalName}>
+              Download original
+            </a>
+          </div>
+        )}
+      </div>
+      <div class="clip-vertical">
+        <p class="muted">
+          Vertical ·{" "}
+          <span data-vertical-label="">
+            {exportAvailable
+              ? `rendered v${clip.version}`
+              : poster
+                ? "frame preview"
+                : "export"}
+          </span>
+        </p>
+        <div class="clip-vertical-picture">
+          {canFormat && (
+            <canvas
+              width={540}
+              height={960}
+              data-format-canvas=""
+              aria-label="Video format preview"
+              hidden
+            ></canvas>
+          )}
+          {exportAvailable && (
+            <video
+              controls
+              playsinline
+              preload="metadata"
+              src={`${path}/media/export`}
+              aria-label="Vertical export"
+              data-export-video=""
+              data-version={clip.version}
+            ></video>
+          )}
+          {poster && (
+            <div
+              class="vertical-preview"
+              data-vertical-preview=""
+              data-preset={clip.preset}
+              style={`--crop-position:${clip.cropX * 100}%`}
+              hidden={exportAvailable}
+            >
+              <img src={poster} alt="" data-preview-background="" />
+              <img
+                src={poster}
+                alt="Vertical framing preview from the source"
+                data-preview-image=""
+              />
+            </div>
+          )}
+          {!exportAvailable && !poster && (
+            <span class="clip-media-empty queue-mono" data-vertical-empty="">
+              {clip.hasExport ? "Export unavailable" : "No export yet"}
+            </span>
+          )}
+        </div>
+        {exportAvailable && (
+          <a
+            class="clip-download"
+            href={`${path}/media/export?download=1`}
+            download
+          >
+            Download export
+          </a>
+        )}
+      </div>
+    </section>
+  );
+}
+
+export function SourceFrames({
+  clip,
+  frames,
+}: Pick<ClipProps, "clip" | "frames">) {
+  const path = clipPath(clip.id);
+  return frames.length ? (
+    <div class="filmstrip" aria-label="Source frames">
+      {frames.map((frame) => {
+        const second = (clip.duration * (frame + 1)) / 6;
+        return (
+          <button
+            type="button"
+            class="frame"
+            key={frame}
+            data-frame={second}
+            data-poster={`${path}/thumb/${frame}`}
+            aria-label={`Preview source at ${clock(second)}`}
+          >
+            <img src={`${path}/thumb/${frame}`} alt="" />
+            <span class="crop-window" aria-hidden="true" hidden></span>
+            <span class="frame-time queue-mono" aria-hidden="true">
+              {clock(second)}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  ) : null;
+}
+
 function ClipMedia({
   clip,
   frames,
@@ -1301,6 +1474,7 @@ function ClipMedia({
   render,
   layout,
   formats,
+  formatSource,
 }: Pick<
   ClipProps,
   | "clip"
@@ -1310,11 +1484,8 @@ function ClipMedia({
   | "render"
   | "layout"
   | "formats"
+  | "formatSource"
 >) {
-  const path = clipPath(clip.id);
-  const posterFrame = frames.includes(2) ? 2 : frames[0];
-  const poster =
-    posterFrame === undefined ? undefined : `${path}/thumb/${posterFrame}`;
   const canTreat = clip.hasOriginal && clip.status !== "rejected";
   const canFormat = canTreat && sourceAvailable;
   const canReject =
@@ -1329,130 +1500,13 @@ function ClipMedia({
       data-width={clip.width}
       data-height={clip.height}
     >
-      <section class="clip-players" aria-label="Video preview">
-        <div class="clip-source">
-          <p class="muted">
-            Source · {clip.width}×{clip.height}
-          </p>
-          <div
-            class="clip-source-picture"
-            style={`--source-ratio:${clip.width / clip.height}`}
-          >
-            {sourceAvailable ? (
-              <>
-                <video
-                  controls
-                  playsinline
-                  preload="metadata"
-                  src={`${path}/media/original`}
-                  poster={poster}
-                  aria-label="Original video"
-                  data-source-video=""
-                ></video>
-                {poster && (
-                  <img
-                    src={poster}
-                    alt="Source frame"
-                    data-source-still=""
-                    hidden
-                  />
-                )}
-                <span class="crop-window" aria-hidden="true" hidden></span>
-              </>
-            ) : (
-              <span class="clip-media-empty queue-mono">
-                Original unavailable
-              </span>
-            )}
-            {canFormat && (
-              <div
-                class="format-source"
-                data-format-source=""
-                hidden
-                aria-hidden="true"
-              >
-                <span data-format-box="gameplay"></span>
-                <span data-format-box="overlay" hidden></span>
-              </div>
-            )}
-          </div>
-          {sourceAvailable && (
-            <div class="clip-source-note" data-source-note="" hidden>
-              <p class="muted">
-                This browser can’t play the original. Use the preview frames or
-                the MP4 export.
-              </p>
-              <a href={`${path}/media/original`} download={clip.originalName}>
-                Download original
-              </a>
-            </div>
-          )}
-        </div>
-        <div class="clip-vertical">
-          <p class="muted">
-            Vertical ·{" "}
-            <span data-vertical-label="">
-              {exportAvailable
-                ? `rendered v${clip.version}`
-                : poster
-                  ? "frame preview"
-                  : "export"}
-            </span>
-          </p>
-          <div class="clip-vertical-picture">
-            {canFormat && (
-              <canvas
-                width={540}
-                height={960}
-                data-format-canvas=""
-                aria-label="Video format preview"
-                hidden
-              ></canvas>
-            )}
-            {exportAvailable && (
-              <video
-                controls
-                playsinline
-                preload="metadata"
-                src={`${path}/media/export`}
-                aria-label="Vertical export"
-                data-export-video=""
-                data-version={clip.version}
-              ></video>
-            )}
-            {poster && (
-              <div
-                class="vertical-preview"
-                data-vertical-preview=""
-                data-preset={clip.preset}
-                style={`--crop-position:${clip.cropX * 100}%`}
-                hidden={exportAvailable}
-              >
-                <img src={poster} alt="" data-preview-background="" />
-                <img
-                  src={poster}
-                  alt="Vertical framing preview from the source"
-                  data-preview-image=""
-                />
-              </div>
-            )}
-            {!exportAvailable && !poster && (
-              <span class="clip-media-empty queue-mono">
-                {clip.hasExport ? "Export unavailable" : "No export yet"}
-              </span>
-            )}
-          </div>
-          {exportAvailable && (
-            <a
-              class="clip-download"
-              href={`${path}/media/export?download=1`}
-              download
-            >
-              Download export
-            </a>
-          )}
-        </div>
-      </section>
+      <ClipPreview
+        clip={clip}
+        frames={frames}
+        sourceAvailable={sourceAvailable}
+        exportAvailable={exportAvailable}
+        canFormat={canFormat}
+      />
       <section class="clip-section" aria-labelledby="treatment-heading">
         <h2 id="treatment-heading">Treatment</h2>
         <form
@@ -1515,9 +1569,10 @@ function ClipMedia({
           </label>
           {canFormat ? (
             <FormatControls
-              path={`${uiClipPath(clip.id)}/formats`}
+              clipId={clip.id}
               choices={formats}
               layout={layout}
+              source={formatSource}
             />
           ) : (
             layout && (
@@ -1545,29 +1600,7 @@ function ClipMedia({
               Applied on the next render. The original audio stays unchanged.
             </p>
           </div>
-          {!!frames.length && (
-            <div class="filmstrip" aria-label="Source frames">
-              {frames.map((frame) => {
-                const second = (clip.duration * (frame + 1)) / 6;
-                return (
-                  <button
-                    type="button"
-                    class="frame"
-                    key={frame}
-                    data-frame={second}
-                    data-poster={`${path}/thumb/${frame}`}
-                    aria-label={`Preview source at ${clock(second)}`}
-                  >
-                    <img src={`${path}/thumb/${frame}`} alt="" />
-                    <span class="crop-window" aria-hidden="true" hidden></span>
-                    <span class="frame-time queue-mono" aria-hidden="true">
-                      {clock(second)}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          <SourceFrames clip={clip} frames={frames} />
           <p class="muted">
             v{clip.version} · <Status value={clip.renderStatus} /> ·{" "}
             {clip.approved ? "Approved" : "Not approved"}
@@ -1684,6 +1717,7 @@ export function ClipPage({
   sharedCaption,
   layout,
   formats,
+  formatSource,
   templates,
   draftError,
   timeZone,
@@ -1759,6 +1793,7 @@ export function ClipPage({
           render={render}
           layout={layout}
           formats={formats}
+          formatSource={formatSource}
         />
         <section
           class="clip-posts"

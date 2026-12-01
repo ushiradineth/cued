@@ -10,7 +10,13 @@ import {
 
 import type { VideoLayout } from "../render/format-geometry";
 import { presets } from "../render/treatment";
+import type {
+  TemplateDrafts,
+  TikTokPreferences,
+} from "../domain/post-settings";
 export const platforms = ["youtube", "tiktok", "instagram"] as const;
+export type FormatReference = { id: string; name: string };
+export type FormatSource = FormatReference | { id: null };
 
 export const clips = sqliteTable("clips", {
   id: text().primaryKey(),
@@ -23,6 +29,7 @@ export const clips = sqliteTable("clips", {
   preset: text({ enum: presets }).notNull().default("blur_fit"),
   cropX: real("crop_x").notNull().default(0.5),
   layout: text({ mode: "json" }).$type<VideoLayout>(),
+  formatSource: text("format_source", { mode: "json" }).$type<FormatSource>(),
   normalizeAudio: integer("normalize_audio", { mode: "boolean" })
     .notNull()
     .default(false),
@@ -95,6 +102,9 @@ export const posts = sqliteTable(
       .notNull()
       .default(false),
     options: text().notNull().default("{}"),
+    tiktokPreferences: text("tiktok_preferences", {
+      mode: "json",
+    }).$type<TikTokPreferences>(),
     renderId: text("render_id").references(() => renders.id),
     scheduledAt: integer("scheduled_at"),
     status: text({ enum: postStatuses }).notNull().default("draft"),
@@ -114,10 +124,11 @@ export const posts = sqliteTable(
   ],
 );
 
-export const captionTemplates = sqliteTable("caption_templates", {
+export const postTemplates = sqliteTable("caption_templates", {
   name: text().primaryKey(),
   caption: text().notNull(),
   youtubeTitle: text("youtube_title"),
+  drafts: text({ mode: "json" }).$type<TemplateDrafts>(),
 });
 export const videoFormats = sqliteTable("video_formats", {
   id: text().primaryKey(),
