@@ -8,6 +8,20 @@
       "when": 1796019664669,
       "tag": "0000_chubby_colleen_wing",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1796113579800,
+      "tag": "0001_robust_imperial_guard",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796116649007,
+      "tag": "0002_black_grandmaster",
+      "breakpoints": true
     }
   ]
 }

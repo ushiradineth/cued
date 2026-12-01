@@ -8,9 +8,9 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
+import type { VideoLayout } from "../render/format-geometry";
+import { presets } from "../render/treatment";
 export const platforms = ["youtube", "tiktok", "instagram"] as const;
-export const presets = ["crop", "blur_fit"] as const;
-export type Preset = (typeof presets)[number];
 
 export const clips = sqliteTable("clips", {
   id: text().primaryKey(),
@@ -22,6 +22,11 @@ export const clips = sqliteTable("clips", {
   fps: real().notNull(),
   preset: text({ enum: presets }).notNull().default("blur_fit"),
   cropX: real("crop_x").notNull().default(0.5),
+  layout: text({ mode: "json" }).$type<VideoLayout>(),
+  normalizeAudio: integer("normalize_audio", { mode: "boolean" })
+    .notNull()
+    .default(false),
+  sharedCaption: text("shared_caption").notNull().default(""),
   version: integer().notNull().default(1),
   approvedVersion: integer("approved_version"),
   rejectedAt: integer("rejected_at"),
@@ -47,6 +52,10 @@ export const renders = sqliteTable(
     version: integer().notNull(),
     preset: text({ enum: presets }).notNull(),
     cropX: real("crop_x").notNull(),
+    layout: text({ mode: "json" }).$type<VideoLayout>(),
+    normalizeAudio: integer("normalize_audio", { mode: "boolean" })
+      .notNull()
+      .default(false),
     status: text({ enum: ["queued", "rendering", "ready", "failed"] })
       .notNull()
       .default("queued"),
@@ -82,6 +91,9 @@ export const posts = sqliteTable(
     platform: text({ enum: platforms }).notNull(),
     title: text().notNull().default(""),
     caption: text().notNull().default(""),
+    captionOverride: integer("caption_override", { mode: "boolean" })
+      .notNull()
+      .default(false),
     options: text().notNull().default("{}"),
     renderId: text("render_id").references(() => renders.id),
     scheduledAt: integer("scheduled_at"),
@@ -101,6 +113,17 @@ export const posts = sqliteTable(
     index("post_schedule").on(t.scheduledAt),
   ],
 );
+
+export const captionTemplates = sqliteTable("caption_templates", {
+  name: text().primaryKey(),
+  caption: text().notNull(),
+  youtubeTitle: text("youtube_title"),
+});
+export const videoFormats = sqliteTable("video_formats", {
+  id: text().primaryKey(),
+  name: text().notNull().unique(),
+  layout: text({ mode: "json" }).$type<VideoLayout>().notNull(),
+});
 
 export const jobs = sqliteTable(
   "jobs",

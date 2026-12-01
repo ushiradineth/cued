@@ -141,7 +141,12 @@ test.each([
         }),
       });
       const { job } = lease.parse(
-        await (await post("/worker/claim", { name: "fixture-mac" })).json(),
+        await (
+          await post("/worker/claim", {
+            name: "fixture-mac",
+            audioNormalization: true,
+          })
+        ).json(),
       );
       const route = `/worker/jobs/${job.id}`;
       const headers = { "X-Lease-Token": job.token };

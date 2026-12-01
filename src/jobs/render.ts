@@ -1,11 +1,13 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, exists, isNull, ne } from "drizzle-orm";
 import { renameSync } from "node:fs";
 import { open, rm } from "node:fs/promises";
 import type { Db } from "../db/client";
 import { jobs, renders, workers } from "../db/schema";
 import { getClip } from "../domain/clips";
 import { Problem, requireValue } from "../domain/errors";
+import { geometryFor } from "../domain/formats";
 import { MediaStore, sha256 } from "../media/store";
+import type { RenderTreatment } from "../render/treatment";
 import { probe } from "../render/video";
 import type { Encoder } from "../render/video";
 import { claim, leased, renew, RENDER_LEASE_MS } from "./leases";
@@ -18,16 +20,48 @@ export class RenderJobs {
     private maxExport: number,
   ) {}
 
-  claim(name: string) {
+  claim(
+    name: string,
+    { audioNormalization = false, videoFormats = false } = {},
+  ) {
     const now = Date.now();
     this.db
       .insert(workers)
       .values({ name, seenAt: now })
       .onConflictDoUpdate({ target: workers.name, set: { seenAt: now } })
       .run();
-    const job = claim(this.db, "render", name, now, RENDER_LEASE_MS);
+    const eligible =
+      audioNormalization && videoFormats
+        ? undefined
+        : exists(
+            this.db
+              .select({ id: renders.id })
+              .from(renders)
+              .where(
+                and(
+                  eq(renders.id, jobs.refId),
+                  audioNormalization
+                    ? undefined
+                    : eq(renders.normalizeAudio, false),
+                  videoFormats ? undefined : ne(renders.preset, "format"),
+                ),
+              ),
+          );
+    const job = claim(this.db, "render", name, now, RENDER_LEASE_MS, eligible);
     if (!job) return null;
     const render = this.get(job.refId);
+    const { normalizeAudio, preset } = render;
+    const treatment: RenderTreatment =
+      preset === "format"
+        ? {
+            preset,
+            normalizeAudio,
+            geometry: geometryFor(
+              requireValue(render.layout, "Render layout not found."),
+              getClip(this.db, render.clipId),
+            ),
+          }
+        : { preset, normalizeAudio, cropX: render.cropX };
     this.db
       .update(renders)
       .set({ status: "rendering", updatedAt: now })
@@ -38,7 +72,7 @@ export class RenderJobs {
       token: job.leaseToken!,
       clipId: render.clipId,
       version: render.version,
-      treatment: { preset: render.preset, cropX: render.cropX },
+      treatment,
     };
   }
 

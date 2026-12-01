@@ -3,7 +3,9 @@ import type { Db } from "../db/client";
 import { clips, jobs, platforms, posts, renders } from "../db/schema";
 import { enqueue } from "../jobs/leases";
 import { Problem, requireValue } from "./errors";
-import type { Treatment } from "../render/video";
+import { defaultPostOptions } from "./post-defaults";
+import type { Treatment } from "../render/treatment";
+import { geometryFor } from "./formats";
 
 export type Clip = typeof clips.$inferSelect;
 export type Render = typeof renders.$inferSelect;
@@ -46,6 +48,8 @@ export function queueRender(
         version: clip.version,
         preset: clip.preset,
         cropX: clip.cropX,
+        layout: clip.layout,
+        normalizeAudio: clip.normalizeAudio,
         createdAt: now,
         updatedAt: now,
       })
@@ -58,13 +62,18 @@ export function queueRender(
 export function addClip(db: Db, value: typeof clips.$inferInsert, now: number) {
   db.transaction(
     (tx) => {
-      const clip = tx.insert(clips).values(value).returning().get()!;
+      const clip = tx
+        .insert(clips)
+        .values({ ...value, normalizeAudio: value.normalizeAudio ?? true })
+        .returning()
+        .get()!;
       for (const platform of platforms) {
         tx.insert(posts)
           .values({
             id: crypto.randomUUID(),
             clipId: clip.id,
             platform,
+            options: JSON.stringify(defaultPostOptions[platform]),
             updatedAt: now,
           })
           .run();
@@ -81,7 +90,17 @@ export function treat(db: Db, id: string, treatment: Treatment) {
       const clip = getClip(tx, id);
       if (clip.originalPurgedAt !== null || clip.rejectedAt !== null)
         throw new Problem("This clip cannot be edited.", 409);
-      if (clip.preset === treatment.preset && clip.cropX === treatment.cropX)
+      const normalizeAudio = treatment.normalizeAudio ?? clip.normalizeAudio;
+      const layout = treatment.preset === "format" ? treatment.layout : null;
+      const cropX =
+        treatment.preset === "format" ? clip.cropX : treatment.cropX;
+      if (layout) geometryFor(layout, clip);
+      if (
+        clip.preset === treatment.preset &&
+        clip.cropX === cropX &&
+        JSON.stringify(clip.layout) === JSON.stringify(layout) &&
+        clip.normalizeAudio === normalizeAudio
+      )
         return clip.version;
       const now = Date.now();
       const existing = currentRender(tx, clip);
@@ -103,7 +122,14 @@ export function treat(db: Db, id: string, treatment: Treatment) {
       }
       const changed = tx
         .update(clips)
-        .set({ ...treatment, version: clip.version + 1, approvedVersion: null })
+        .set({
+          preset: treatment.preset,
+          cropX,
+          layout,
+          normalizeAudio,
+          version: clip.version + 1,
+          approvedVersion: null,
+        })
         .where(eq(clips.id, id))
         .returning()
         .get()!;
@@ -200,6 +226,7 @@ export function clipSummary(db: Db, clip: Clip) {
     height: clip.height,
     preset: clip.preset,
     cropX: clip.cropX,
+    normalizeAudio: clip.normalizeAudio,
     version: clip.version,
     status,
     renderStatus: r?.purgedAt ? "purged" : (r?.status ?? "new"),

@@ -1,10 +1,18 @@
 /** @jsxImportSource hono/jsx */
 import { raw } from "hono/html";
 import type { Child } from "hono/jsx";
-import type { postViews } from "../domain/posts";
+import {
+  isEditablePost,
+  sharedCaptionLimit,
+  tiktokConsentProof,
+  youtubeVisibility,
+  type postViews,
+} from "../domain/posts";
 import { sourceFormats } from "../media/source-format";
 import type { creatorInfo } from "../platforms/tiktok";
 import type { Options, Platform } from "../platforms/types";
+import type { VideoLayout } from "../render/format-geometry";
+import { FormatControls, type FormatChoices } from "./format-controls";
 import {
   canQueueRender,
   nextPostAt,
@@ -21,6 +29,11 @@ export type CreatorInfo = Awaited<ReturnType<typeof creatorInfo>>;
 export type ClipProps = {
   clip: ClipSummary;
   posts: PostView[];
+  sharedCaption: string;
+  layout: VideoLayout | null;
+  formats: FormatChoices;
+  templates: { name: string }[];
+  draftError?: string | undefined;
   timeZone: string;
   creator?: CreatorInfo | undefined;
   message?: string | undefined;
@@ -753,7 +766,7 @@ function Toggle({
   checked,
   disabled,
 }: {
-  name: keyof Options;
+  name: keyof Options | "normalizeAudio";
   label: string;
   checked?: boolean | undefined;
   disabled?: boolean | undefined;
@@ -780,11 +793,9 @@ const privacyNames: Record<string, string> = {
 };
 const captionLimit = {
   youtube: 5000,
-  tiktok: 2200,
-  instagram: 2200,
+  tiktok: sharedCaptionLimit,
+  instagram: sharedCaptionLimit,
 } satisfies Record<Platform, number>;
-const postIsEditable = (post: PostView) =>
-  post.status === "draft" || post.status === "cancelled";
 
 function FieldLength({
   id,
@@ -809,25 +820,127 @@ function FieldLength({
   );
 }
 
+function SharedDraft({
+  clip,
+  sharedCaption,
+  templates,
+  draftError,
+}: Pick<ClipProps, "clip" | "sharedCaption" | "templates" | "draftError">) {
+  const id = "shared-caption";
+  return (
+    <section
+      class="shared-draft"
+      id="shared-draft"
+      aria-labelledby="shared-draft-heading"
+    >
+      <h2 id="shared-draft-heading">Shared caption</h2>
+      <form class="stack" method="post" action={`${uiClipPath(clip.id)}/draft`}>
+        <p class="muted" id="shared-caption-hint">
+          Used on all three platforms unless overridden. Queued and published
+          posts keep their saved captions.
+        </p>
+        {draftError && (
+          <p class="form-error" role="alert">
+            {draftError}
+          </p>
+        )}
+        <div class="field">
+          <textarea
+            id={id}
+            name="sharedCaption"
+            rows={3}
+            maxlength={sharedCaptionLimit}
+            aria-labelledby="shared-draft-heading"
+            aria-describedby="shared-caption-hint"
+          >
+            {sharedCaption}
+          </textarea>
+        </div>
+        <div class="toolbar shared-draft-tools">
+          <Action value="save_shared" primary>
+            Save shared caption
+          </Action>
+          <FieldLength
+            id={id}
+            value={sharedCaption}
+            limit={sharedCaptionLimit}
+            utf16
+          />
+        </div>
+        <details class="caption-templates" open={draftError ? true : undefined}>
+          <summary>Caption templates</summary>
+          <div class="stack">
+            {templates.length > 0 && (
+              <div class="stack">
+                <label class="field">
+                  Saved template
+                  <select name="template">
+                    <option value="">Choose a template</option>
+                    {templates.map(({ name }) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div class="toolbar">
+                  <Action value="apply_template" skipValidation>
+                    Apply template
+                  </Action>
+                  <button
+                    type="submit"
+                    name="action"
+                    value="delete_template"
+                    formnovalidate
+                    data-confirm-template-delete=""
+                  >
+                    Delete template
+                  </button>
+                </div>
+              </div>
+            )}
+            <label class="field">
+              Template name
+              <input name="templateName" type="text" maxlength={64} />
+            </label>
+            <label class="field">
+              YouTube title (optional)
+              <input name="templateYoutubeTitle" type="text" maxlength={100} />
+            </label>
+            <p class="muted">
+              A template title only fills an empty YouTube draft.
+            </p>
+            <p class="muted">
+              Save this caption and a reusable copy. Reusing a name updates that
+              template.
+            </p>
+            <div>
+              <Action value="save_template">Save caption as template</Action>
+            </div>
+          </div>
+        </details>
+      </form>
+    </section>
+  );
+}
+
 function PostDraft({
   post,
   action,
   creator,
   clip,
-  canCopy,
 }: {
   post: PostView;
   action: string;
   creator: CreatorInfo | undefined;
   clip: ClipSummary;
-  canCopy: boolean;
 }) {
   const { platform, options } = post;
   const privacy =
     platform === "youtube"
-      ? ["private", "unlisted", "public"]
+      ? youtubeVisibility.options
       : (creator?.privacy ?? ["SELF_ONLY"]);
-  const picked = options.privacy ?? (platform === "youtube" ? "private" : "");
+  const picked = options.privacy ?? "";
   const titleId = `${platform}-title`;
   const captionId = `${platform}-caption`;
   return (
@@ -859,32 +972,35 @@ function PostDraft({
         </label>
       )}
       <label class="field">
-        <span>
-          {platform === "youtube" ? "Description" : "Caption"} ·{" "}
-          <FieldLength
-            id={captionId}
-            value={post.caption}
-            limit={captionLimit[platform]}
-            utf16={platform === "tiktok"}
-          />
-        </span>
-        <textarea id={captionId} name="caption" rows={2}>
-          {post.caption}
-        </textarea>
+        {platform === "youtube" ? "Description source" : "Caption source"}
+        <select name="captionSource">
+          <option value="shared" selected={!post.captionOverride}>
+            Shared caption
+          </option>
+          <option value="override" selected={post.captionOverride}>
+            Override for {platformNames[platform]}
+          </option>
+        </select>
       </label>
-      {platform === "youtube" ? (
-        <span hidden id="saved-youtube-caption">
-          {post.caption}
-        </span>
-      ) : (
-        canCopy && (
-          <div>
-            <button type="button" data-copy-caption="" hidden>
-              Copy saved YouTube caption
-            </button>
-          </div>
-        )
-      )}
+      <div data-caption-override="">
+        <label class="field">
+          <span>
+            {platform === "youtube"
+              ? "Description override"
+              : "Caption override"}{" "}
+            ·{" "}
+            <FieldLength
+              id={captionId}
+              value={post.caption}
+              limit={captionLimit[platform]}
+              utf16={platform === "tiktok"}
+            />
+          </span>
+          <textarea id={captionId} name="caption" rows={3}>
+            {post.caption}
+          </textarea>
+        </label>
+      </div>
       {platform === "youtube" && (
         <>
           <label class="field">
@@ -961,6 +1077,14 @@ function PostDraft({
             label="I agree to TikTok’s Music Usage Confirmation."
             checked={options.consent}
           />
+          <input
+            type="hidden"
+            name="consentProof"
+            value={tiktokConsentProof(post.caption || post.title)}
+          />
+          <p class="muted">
+            Save any caption changes before confirming music usage.
+          </p>
         </>
       )}
       {platform === "instagram" && (
@@ -982,21 +1106,19 @@ function PostPanel({
   clip,
   timeZone,
   creator,
-  canCopy,
   issue,
 }: {
   post: PostView;
   clip: ClipSummary;
   timeZone: string;
   creator: CreatorInfo | undefined;
-  canCopy: boolean;
   issue?: string | undefined;
 }) {
   const action = `${uiClipPath(clip.id)}/posts/${post.platform}`;
   const scheduleId = `${post.platform}-schedule`;
   const when =
     post.scheduledAt == null ? undefined : local(post.scheduledAt, timeZone);
-  const editable = postIsEditable(post);
+  const editable = isEditablePost(post);
   const manual = ["manual", "needs_check"].includes(post.status);
   const canDispatch = clip.approved && clip.hasExport && editable;
   return (
@@ -1049,20 +1171,6 @@ function PostPanel({
       )}
       {post.error && <p class="form-error">{post.error}</p>}
       {post.note && <p>{post.note}</p>}
-      {editable && (
-        <form id={scheduleId} method="post" action={action}>
-          <label class="field">
-            Scheduled time · {timeZone}
-            <input
-              type="datetime-local"
-              name="when"
-              value={when}
-              required
-              disabled={!canDispatch}
-            />
-          </label>
-        </form>
-      )}
       <div class="post-content">
         {editable ? (
           <PostDraft
@@ -1070,7 +1178,6 @@ function PostPanel({
             action={action}
             creator={creator}
             clip={clip}
-            canCopy={canCopy}
           />
         ) : (
           <div class="stack">
@@ -1087,11 +1194,6 @@ function PostPanel({
                 {post.caption}
               </textarea>
             </label>
-            {post.platform === "youtube" && (
-              <span hidden id="saved-youtube-caption">
-                {post.caption}
-              </span>
-            )}
             {post.options.privacy && (
               <p class="muted">
                 Visibility ·{" "}
@@ -1108,6 +1210,18 @@ function PostPanel({
                   ? "Schedule and publish use the saved draft."
                   : "An approved export is needed to schedule or publish."}
               </p>
+              <form id={scheduleId} method="post" action={action}>
+                <label class="field">
+                  Scheduled time · {timeZone}
+                  <input
+                    type="datetime-local"
+                    name="when"
+                    value={when}
+                    required
+                    disabled={!canDispatch}
+                  />
+                </label>
+              </form>
               <form class="toolbar" method="post" action={action}>
                 <Action
                   form={scheduleId}
@@ -1185,15 +1299,24 @@ function ClipMedia({
   sourceAvailable,
   exportAvailable,
   render,
+  layout,
+  formats,
 }: Pick<
   ClipProps,
-  "clip" | "frames" | "sourceAvailable" | "exportAvailable" | "render"
+  | "clip"
+  | "frames"
+  | "sourceAvailable"
+  | "exportAvailable"
+  | "render"
+  | "layout"
+  | "formats"
 >) {
   const path = clipPath(clip.id);
   const posterFrame = frames.includes(2) ? 2 : frames[0];
   const poster =
     posterFrame === undefined ? undefined : `${path}/thumb/${posterFrame}`;
   const canTreat = clip.hasOriginal && clip.status !== "rejected";
+  const canFormat = canTreat && sourceAvailable;
   const canReject =
     clip.status !== "rejected" &&
     clip.posts.every((post) =>
@@ -1226,12 +1349,31 @@ function ClipMedia({
                   aria-label="Original video"
                   data-source-video=""
                 ></video>
+                {poster && (
+                  <img
+                    src={poster}
+                    alt="Source frame"
+                    data-source-still=""
+                    hidden
+                  />
+                )}
                 <span class="crop-window" aria-hidden="true" hidden></span>
               </>
             ) : (
               <span class="clip-media-empty queue-mono">
                 Original unavailable
               </span>
+            )}
+            {canFormat && (
+              <div
+                class="format-source"
+                data-format-source=""
+                hidden
+                aria-hidden="true"
+              >
+                <span data-format-box="gameplay"></span>
+                <span data-format-box="overlay" hidden></span>
+              </div>
             )}
           </div>
           {sourceAvailable && (
@@ -1258,6 +1400,15 @@ function ClipMedia({
             </span>
           </p>
           <div class="clip-vertical-picture">
+            {canFormat && (
+              <canvas
+                width={540}
+                height={960}
+                data-format-canvas=""
+                aria-label="Video format preview"
+                hidden
+              ></canvas>
+            )}
             {exportAvailable && (
               <video
                 controls
@@ -1311,6 +1462,7 @@ function ClipMedia({
           data-treatment=""
           data-preset={clip.preset}
           data-crop={clip.cropX}
+          data-normalize-audio={String(clip.normalizeAudio)}
         >
           <fieldset class="clip-presets toolbar" disabled={!canTreat}>
             <legend class="sr-only">Preset</legend>
@@ -1332,8 +1484,19 @@ function ClipMedia({
               />{" "}
               Blur fit
             </label>
+            {canFormat && (
+              <label data-custom-format-option="" hidden>
+                <input
+                  name="preset"
+                  type="radio"
+                  value="format"
+                  checked={clip.preset === "format"}
+                />{" "}
+                Custom format
+              </label>
+            )}
           </fieldset>
-          <label class="field">
+          <label class="field" data-crop-controls="">
             Crop position
             <span class="clip-crop-range queue-mono">
               <span aria-hidden="true">0.00</span>
@@ -1350,6 +1513,38 @@ function ClipMedia({
               <output data-crop-value="">{clip.cropX.toFixed(2)}</output>
             </span>
           </label>
+          {canFormat ? (
+            <FormatControls
+              path={`${uiClipPath(clip.id)}/formats`}
+              choices={formats}
+              layout={layout}
+            />
+          ) : (
+            layout && (
+              <input
+                name="layout"
+                type="hidden"
+                value={JSON.stringify(layout)}
+              />
+            )
+          )}
+          <div class="stack treatment-audio">
+            <input
+              type="hidden"
+              name="audioSetting"
+              value="1"
+              disabled={!canTreat}
+            />
+            <Toggle
+              name="normalizeAudio"
+              label="Normalize volume"
+              checked={clip.normalizeAudio}
+              disabled={!canTreat}
+            />
+            <p class="muted">
+              Applied on the next render. The original audio stays unchanged.
+            </p>
+          </div>
           {!!frames.length && (
             <div class="filmstrip" aria-label="Source frames">
               {frames.map((frame) => {
@@ -1383,7 +1578,7 @@ function ClipMedia({
           </p>
           <div class="toolbar">
             <Action value="treat" primary disabled={!canTreat}>
-              Save treatment
+              <span data-treatment-save-label="">Save treatment</span>
             </Action>
             <button type="reset" disabled={!canTreat}>
               Revert
@@ -1486,6 +1681,11 @@ function PublishConfirmation({
 export function ClipPage({
   clip,
   posts,
+  sharedCaption,
+  layout,
+  formats,
+  templates,
+  draftError,
   timeZone,
   creator,
   message,
@@ -1503,9 +1703,6 @@ export function ClipPage({
 }: ClipProps) {
   const orderedPosts = platforms.flatMap((platform) =>
     posts.filter((post) => post.platform === platform),
-  );
-  const canCopy = orderedPosts.some(
-    (post) => post.platform === "youtube" && post.caption.length > 0,
   );
   const selected = platform ?? orderedPosts[0]?.platform;
   return (
@@ -1560,6 +1757,8 @@ export function ClipPage({
           sourceAvailable={sourceAvailable}
           exportAvailable={exportAvailable}
           render={render}
+          layout={layout}
+          formats={formats}
         />
         <section
           class="clip-posts"
@@ -1567,6 +1766,12 @@ export function ClipPage({
           data-clip-posts=""
           data-platform={selected}
         >
+          <SharedDraft
+            clip={clip}
+            sharedCaption={sharedCaption}
+            templates={templates}
+            draftError={draftError}
+          />
           {orderedPosts.length ? (
             <nav class="clip-tabs" aria-label="Publishing platforms">
               {orderedPosts.map((post) => (
@@ -1598,7 +1803,6 @@ export function ClipPage({
               clip={clip}
               timeZone={timeZone}
               creator={creator}
-              canCopy={canCopy}
               issue={
                 platform === post.platform
                   ? error

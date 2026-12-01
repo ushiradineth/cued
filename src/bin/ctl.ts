@@ -22,6 +22,7 @@ const help = `Usage: shuclips ctl <command>
   caption <clip-id> --platform PLATFORM [--title TEXT] [--caption TEXT|--file PATH]
       [--privacy VALUE] [--made-for-kids] [--comments] [--duet] [--stitch]
       [--share-to-feed] [--consent]; use --no-<flag> to set false.
+      With TikTok --consent, include the caption or fallback title being confirmed.
   schedule <clip-id...> --when YYYY-MM-DDTHH:mm [--platform PLATFORM...]
   schedule --auto --from YYYY-MM-DD --cadence daily@HH:mm [--platform PLATFORM...]
   publish-now <clip-id...> --yes [--platform PLATFORM...]

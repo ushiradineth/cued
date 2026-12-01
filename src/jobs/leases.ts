@@ -1,4 +1,5 @@
 import { and, asc, eq, gt, isNull, lte, or } from "drizzle-orm";
+import type { SQL } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { jobs } from "../db/schema";
 import { Problem } from "../domain/errors";
@@ -29,6 +30,7 @@ export function claim(
   owner: string,
   now: number,
   ttl: number,
+  eligible?: SQL,
 ) {
   return db.transaction(
     (tx) => {
@@ -40,6 +42,7 @@ export function claim(
             eq(jobs.kind, kind),
             lte(jobs.notBefore, now),
             or(isNull(jobs.leaseUntil), lte(jobs.leaseUntil, now)),
+            eligible,
           ),
         )
         .orderBy(asc(jobs.notBefore), asc(jobs.id))

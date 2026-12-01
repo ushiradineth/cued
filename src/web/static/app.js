@@ -67,6 +67,11 @@ document.addEventListener("submit", (event) => {
     !window.confirm("Delete all files currently eligible for cleanup?")
   )
     event.preventDefault();
+  if (
+    event.submitter?.matches("[data-confirm-template-delete]") &&
+    !window.confirm("Delete this template? Saved captions will stay the same.")
+  )
+    event.preventDefault();
 });
 
 let goUntil = 0;
@@ -376,17 +381,15 @@ platformSection?.addEventListener("input", (event) => {
     updateLength(event.target);
 });
 
-for (const button of document.querySelectorAll("[data-copy-caption]")) {
-  button.hidden = false;
-  button.addEventListener("click", () => {
-    const textarea = button.form?.elements.namedItem("caption");
-    const saved = document.querySelector("#saved-youtube-caption");
-    if (textarea instanceof HTMLTextAreaElement && saved) {
-      textarea.value = saved.textContent;
-      updateLength(textarea);
-      textarea.focus();
-    }
-  });
+for (const draft of document.querySelectorAll("[data-post-draft]")) {
+  const source = draft.elements.namedItem("captionSource");
+  const caption = draft.elements.namedItem("caption");
+  const editor = draft.querySelector("[data-caption-override]");
+  const update = () => {
+    editor.hidden = caption.disabled = source.value !== "override";
+  };
+  source.addEventListener("change", update);
+  update();
 }
 
 const treatment = document.querySelector("[data-treatment]");
@@ -394,16 +397,22 @@ const mediaPanel = document.querySelector("[data-clip-media]");
 if (treatment && mediaPanel) {
   const crop = treatment.elements.namedItem("cropX");
   const preset = treatment.elements.namedItem("preset");
+  const normalize = treatment.elements.namedItem("normalizeAudio");
   const aspect =
     Number(mediaPanel.dataset.width) / Number(mediaPanel.dataset.height);
   const windows = mediaPanel.querySelectorAll(".crop-window");
   const output = treatment.querySelector("[data-crop-value]");
   const preview = mediaPanel.querySelector("[data-vertical-preview]");
   const source = mediaPanel.querySelector("[data-source-video]");
+  const still = mediaPanel.querySelector("[data-source-still]");
   if (source) {
     const note = mediaPanel.querySelector("[data-source-note]");
     const showSourceError = () => {
       note.hidden = false;
+      if (still) {
+        still.hidden = false;
+        source.hidden = true;
+      }
     };
     source.addEventListener("error", showSourceError);
     if (source.error) showSourceError();
@@ -411,28 +420,45 @@ if (treatment && mediaPanel) {
   const vertical = mediaPanel.querySelector("[data-export-video]");
   const label = mediaPanel.querySelector("[data-vertical-label]");
   const unsaved = treatment.querySelector("[data-unsaved-treatment]");
+  const layout = treatment.elements.namedItem("layout");
+  const savedLayout = layout?.value;
+  const cropControls = treatment.querySelector("[data-crop-controls]");
+  const saveLabel = treatment.querySelector("[data-treatment-save-label]");
+  let formatEditor;
   const redrawCrop = () => {
     const selected = preset.value || treatment.dataset.preset;
     const x = crop.valueAsNumber;
     const enabled = selected === "crop";
-    const changed =
+    const custom = selected === "format" && Boolean(formatEditor);
+    const framingChanged =
       selected !== treatment.dataset.preset ||
-      x !== Number(treatment.dataset.crop);
+      (selected === "format"
+        ? layout?.value !== savedLayout
+        : x !== Number(treatment.dataset.crop));
     output.value = x.toFixed(2);
-    unsaved.hidden = !changed;
-    if (preview) {
+    cropControls.hidden = custom;
+    saveLabel.textContent = custom ? "Save & render" : "Save treatment";
+    unsaved.hidden =
+      !framingChanged &&
+      String(normalize.checked) === treatment.dataset.normalizeAudio;
+    formatEditor?.setActive(custom);
+    if (custom) {
+      if (preview) preview.hidden = true;
+    } else if (preview) {
       preview.dataset.preset = selected;
       preview.style.setProperty("--crop-position", `${x * 100}%`);
-      preview.hidden = Boolean(vertical) && !changed;
+      preview.hidden = Boolean(vertical) && !framingChanged;
       if (vertical) {
-        vertical.hidden = changed;
-        if (changed) vertical.pause();
+        vertical.hidden = framingChanged;
+        if (framingChanged) vertical.pause();
       }
       label.textContent = preview.hidden
         ? `rendered v${vertical.dataset.version}`
-        : enabled
-          ? "crop preview"
-          : "blur fit preview";
+        : selected === "format"
+          ? "frame preview"
+          : enabled
+            ? "crop preview"
+            : "blur fit preview";
     }
     const width = Math.min(1, 9 / 16 / aspect);
     const height = Math.min(1, aspect / (9 / 16));
@@ -453,15 +479,33 @@ if (treatment && mediaPanel) {
   for (const frame of mediaPanel.querySelectorAll("[data-frame]")) {
     frame.addEventListener("click", () => {
       if (source) {
-        source.pause();
-        source.currentTime = Number(frame.dataset.frame);
+        if (!source.error) {
+          source.pause();
+          source.currentTime = Number(frame.dataset.frame);
+        }
+        source.poster = frame.dataset.poster;
       }
+      if (still) still.src = frame.dataset.poster;
       for (const image of preview?.querySelectorAll("img") ?? [])
         image.src = frame.dataset.poster;
     });
   }
   treatment.addEventListener("input", redrawCrop);
   treatment.addEventListener("reset", () => setTimeout(redrawCrop, 0));
+  if (treatment.querySelector("[data-format-tools]")) {
+    import("/static/format-editor.js")
+      .then(({ mountFormatEditor }) => {
+        formatEditor = mountFormatEditor(treatment, mediaPanel, redrawCrop);
+        redrawCrop();
+      })
+      .catch(() => {
+        const option = treatment.querySelector("[data-custom-format-option]");
+        option.insertAdjacentText(
+          "afterend",
+          "The format editor could not load. Reload to try again.",
+        );
+      });
+  }
   redrawCrop();
 }
 

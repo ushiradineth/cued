@@ -719,10 +719,55 @@ kbd {
   inline-size: min(100%, 9rem);
 }
 .clip-players video,
+.clip-source-picture img,
 .vertical-preview {
   display: block;
   inline-size: 100%;
   block-size: 100%;
+}
+.clip-vertical-picture canvas {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  cursor: move;
+  touch-action: none;
+}
+.format-source {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.format-source[data-drawing] {
+  pointer-events: auto;
+  touch-action: none;
+  cursor: crosshair;
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+.format-source span {
+  position: absolute;
+  border: 1px solid #fff;
+  pointer-events: none;
+}
+.format-source [data-format-box="overlay"] {
+  border-style: dashed;
+  border-color: #fadb8a;
+}
+.format-tools,
+.format-library {
+  border-block-start: 1px solid var(--line);
+  padding-block-start: 0.65rem;
+}
+.format-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: 0.5rem;
+}
+.format-tools summary {
+  cursor: pointer;
+}
+.format-tools details[open] summary {
+  margin-block-end: 0.45rem;
 }
 .vertical-preview img {
   position: absolute;
@@ -804,6 +849,25 @@ kbd {
 .clip-tabs [aria-current] {
   border-block-end-color: var(--ink);
 }
+.shared-draft {
+  border-block-end: 1px solid var(--line);
+  padding-block-end: 0.85rem;
+  margin-block-end: 0.85rem;
+}
+.shared-draft .stack,
+.treatment-audio {
+  gap: 0.45rem;
+}
+.shared-draft-tools {
+  justify-content: space-between;
+}
+.caption-templates summary {
+  width: fit-content;
+  cursor: pointer;
+}
+.caption-templates[open] summary {
+  margin-block-end: 0.5rem;
+}
 .clip-workspace .field {
   gap: 0.38rem;
   color: var(--muted);
@@ -817,6 +881,10 @@ kbd {
 }
 .post-section {
   padding-block: 0.7rem 0.9rem;
+}
+.post-actions {
+  border-block-start: 1px solid var(--line);
+  padding-block-start: 0.65rem;
 }
 .clip-posts:not([data-enhanced]) .post-section + .post-section {
   border-block-start: 1px solid var(--line);

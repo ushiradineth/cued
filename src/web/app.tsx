@@ -6,6 +6,8 @@ import type { Context } from "hono";
 import { z } from "zod";
 import css from "./static/app.css" with { type: "text" };
 import js from "./static/app.js" with { type: "text" };
+import formatEditor from "./static/format-editor.js" with { type: "text" };
+import { browserGeometry } from "./geometry-asset" with { type: "macro" };
 import htmx from "htmx.org/dist/htmx.min.js" with { type: "text" };
 import shaScript from "js-sha256/build/sha256.min.js" with { type: "text" };
 import type { Config } from "../config";
@@ -22,7 +24,19 @@ import {
   treat,
 } from "../domain/clips";
 import { Problem } from "../domain/errors";
-import { getPost, Posts, postViews } from "../domain/posts";
+import {
+  formatAction,
+  listVideoFormats,
+  writeVideoFormat,
+} from "../domain/formats";
+import {
+  getPost,
+  listCaptionTemplates,
+  Posts,
+  postViews,
+  sharedCaptionText,
+  templateName,
+} from "../domain/posts";
 import { localDate, localToMillis, plusDays, weekOf } from "../domain/time";
 import { AccountVault, instagramGrantExpired } from "../jobs/accounts";
 import { linksActive, safeMessage } from "../jobs/publisher";
@@ -54,6 +68,7 @@ import {
 import { queueCounts, systemJobs } from "./system-model";
 import { SystemPage } from "./system";
 import { ClipPage, ErrorPage, Queue, type ClipProps } from "./views";
+const geometryScript = browserGeometry();
 
 function equal(wanted: string, provided: string) {
   const digest = (value: string) => createHash("sha256").update(value).digest();
@@ -245,9 +260,7 @@ export function createApp(
     switch (a.action) {
       case "treat":
         return {
-          versions: a.ids.map((id) =>
-            treat(db, id, { preset: a.preset, cropX: a.cropX ?? 0.5 }),
-          ),
+          versions: a.ids.map((id) => treat(db, id, a)),
         };
       case "render":
         return { jobs: a.ids.map(renderClip) };
@@ -259,7 +272,9 @@ export function createApp(
         schedule.caption(a.id, a.platform, {
           title: a.title,
           caption: a.caption,
+          captionSource: a.captionSource,
           options: a.options,
+          consentProof: a.consentProof,
         });
         break;
       case "schedule":
@@ -321,6 +336,10 @@ export function createApp(
     const data = {
       clip,
       posts: postViews(db, id),
+      sharedCaption: record.sharedCaption,
+      layout: record.layout,
+      formats: listVideoFormats(db),
+      templates: listCaptionTemplates(db),
       timeZone: config.timeZone,
       health: operatorHealth(),
       fps: record.fps,
@@ -427,6 +446,16 @@ export function createApp(
   app.get("/static/app.js", (c) =>
     c.body(js, 200, { "Content-Type": "text/javascript; charset=utf-8" }),
   );
+  app.get("/static/format-editor.js", (c) =>
+    c.body(formatEditor, 200, {
+      "Content-Type": "text/javascript; charset=utf-8",
+    }),
+  );
+  app.get("/static/format-geometry.js", (c) =>
+    c.body(geometryScript, 200, {
+      "Content-Type": "text/javascript; charset=utf-8",
+    }),
+  );
   app.get("/static/htmx.js", (c) =>
     c.body(htmx, 200, { "Content-Type": "text/javascript; charset=utf-8" }),
   );
@@ -519,6 +548,69 @@ export function createApp(
       );
     }
     return c.redirect(`/clips/${id}#${platform}`, 303);
+  });
+  app.post("/ui/clips/:id/draft", async (c) => {
+    const id = clipId.parse(c.req.param("id"));
+    const form = await parseForm(c);
+    try {
+      getClip(db, id);
+      switch (form.get("action")) {
+        case "save_shared":
+          schedule.saveSharedCaption(
+            id,
+            sharedCaptionText.parse(form.get("sharedCaption")),
+          );
+          break;
+        case "save_template":
+          schedule.saveSharedCaption(
+            id,
+            sharedCaptionText.parse(form.get("sharedCaption")),
+            {
+              saveAs: templateName.parse(form.get("templateName")),
+              youtubeTitle:
+                z
+                  .string()
+                  .trim()
+                  .max(100)
+                  .parse(form.get("templateYoutubeTitle") ?? "") || null,
+            },
+          );
+          break;
+        case "apply_template":
+          schedule.applyTemplate(id, templateName.parse(form.get("template")));
+          break;
+        case "delete_template":
+          schedule.deleteTemplate(templateName.parse(form.get("template")));
+          break;
+        default:
+          throw new Problem("Choose a draft action.");
+      }
+    } catch (issue) {
+      const failure = formIssue(issue);
+      const data = await viewClip(id);
+      return c.html(
+        <ClipPage
+          {...data}
+          sharedCaption={form.get("sharedCaption") ?? data.sharedCaption}
+          draftError={failure.text}
+        />,
+        failure.status,
+      );
+    }
+    return c.redirect(`/clips/${id}#shared-draft`, 303);
+  });
+  app.post("/ui/clips/:id/formats", async (c) => {
+    try {
+      const clip = getClip(db, clipId.parse(c.req.param("id")));
+      const action = formatAction.parse(await parseJson(c));
+      return c.json(
+        writeVideoFormat(db, clip, action),
+        action.action === "save" ? 201 : 200,
+      );
+    } catch (issue) {
+      const failure = formIssue(issue);
+      return c.json({ error: failure.text }, failure.status);
+    }
   });
   app.post("/ui/calendar", async (c) => {
     const form = await parseForm(c);
@@ -696,10 +788,14 @@ export function createApp(
 
   const lease = (c: Context) => clipId.parse(c.req.header("X-Lease-Token"));
   app.post("/worker/claim", async (c) => {
-    const { name } = z
-      .object({ name: z.string().min(1).max(120) })
+    const { name, ...capabilities } = z
+      .object({
+        name: z.string().min(1).max(120),
+        audioNormalization: z.boolean().default(false),
+        videoFormats: z.boolean().default(false),
+      })
       .parse(await parseJson(c));
-    return c.json({ job: worker.claim(name) });
+    return c.json({ job: worker.claim(name, capabilities) });
   });
   app.get("/worker/jobs/:id/original", (c) =>
     serveFile(

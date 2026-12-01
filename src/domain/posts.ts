@@ -8,15 +8,18 @@ import {
   isNotNull,
   isNull,
   lt,
+  ne,
 } from "drizzle-orm";
 import { z } from "zod";
+import { createHash } from "node:crypto";
 import type { Db } from "../db/client";
-import { attempts, clips, jobs, posts } from "../db/schema";
+import { attempts, captionTemplates, clips, jobs, posts } from "../db/schema";
 import { enqueue } from "../jobs/leases";
 import { MiB } from "../media/store";
 import type { Options, Platform } from "../platforms/types";
 import { currentRender, getClip } from "./clips";
 import { Problem, requireValue } from "./errors";
+import { defaultPostOptions } from "./post-defaults";
 import { localDate, localDateTime, localToMillis, plusDays } from "./time";
 
 export const optionsSchema = z.object({
@@ -28,7 +31,57 @@ export const optionsSchema = z.object({
   shareToFeed: z.boolean().optional(),
   consent: z.boolean().optional(),
 });
+export const youtubeVisibility = z.enum(["public", "unlisted", "private"]);
+const draftOptionsSchema = {
+  youtube: optionsSchema
+    .pick({ madeForKids: true })
+    .extend({ privacy: youtubeVisibility.optional() })
+    .strict(),
+  instagram: optionsSchema.pick({ shareToFeed: true }).strict(),
+  tiktok: optionsSchema
+    .pick({ comments: true, duet: true, stitch: true, consent: true })
+    .extend({
+      privacy: z
+        .enum([
+          "",
+          "PUBLIC_TO_EVERYONE",
+          "MUTUAL_FOLLOW_FRIENDS",
+          "FOLLOWER_OF_CREATOR",
+          "SELF_ONLY",
+        ])
+        .optional(),
+    })
+    .strict(),
+};
+export function tiktokConsentProof(text: string) {
+  return createHash("sha256")
+    .update(text.replace(/\r\n?/g, "\n"))
+    .digest("hex");
+}
 export type Post = typeof posts.$inferSelect;
+export const sharedCaptionLimit = 2200;
+export const sharedCaptionText = z.string().max(sharedCaptionLimit);
+export const templateName = z.string().trim().min(1).max(64);
+const editStates: readonly Post["status"][] = ["draft", "cancelled"];
+
+export function isEditablePost(post: Pick<Post, "status">) {
+  return editStates.includes(post.status);
+}
+
+function optionsFor(post: Pick<Post, "platform" | "options">): Options {
+  return {
+    ...defaultPostOptions[post.platform],
+    ...optionsSchema.parse(JSON.parse(post.options)),
+  };
+}
+
+export function listCaptionTemplates(db: Db) {
+  return db
+    .select({ name: captionTemplates.name })
+    .from(captionTemplates)
+    .orderBy(asc(captionTemplates.name))
+    .all();
+}
 export function getPost(
   db: Pick<Db, "select">,
   id: string,
@@ -62,7 +115,10 @@ export function postViews(db: Db, clipId: string) {
       error: p.error,
       title: p.title,
       caption: p.caption,
-      options: optionsSchema.parse(JSON.parse(p.options)),
+      captionOverride: p.captionOverride,
+      options: isEditablePost(p)
+        ? optionsFor(p)
+        : optionsSchema.parse(JSON.parse(p.options)),
       attempts: p.attempts,
       logs: db
         .select({ at: attempts.at, message: attempts.message })
@@ -75,17 +131,20 @@ export function postViews(db: Db, clipId: string) {
 }
 
 function editable(post: Post) {
-  if (!["draft", "cancelled"].includes(post.status))
+  if (!isEditablePost(post))
     throw new Problem(
       "Cancel this post before changing its caption or options.",
       409,
     );
 }
 
-function eligible(post: Post, duration: number, size: number) {
-  const { privacy, madeForKids, consent } = optionsSchema.parse(
-    JSON.parse(post.options),
-  );
+function eligible(
+  post: Post,
+  duration: number,
+  size: number,
+  options: Options,
+) {
+  const { privacy, madeForKids, consent } = options;
   switch (post.platform) {
     case "youtube":
       if (!post.title.trim()) throw new Problem("Enter a YouTube title.");
@@ -96,7 +155,7 @@ function eligible(post: Post, duration: number, size: number) {
       if (duration > 180)
         throw new Problem("A YouTube Short can be at most three minutes long.");
       if (
-        !["public", "unlisted", "private"].includes(privacy ?? "") ||
+        !youtubeVisibility.safeParse(privacy).success ||
         madeForKids === undefined
       ) {
         throw new Problem(
@@ -141,27 +200,146 @@ export class Posts {
   caption(
     id: string,
     platform: Platform,
-    fields: { title?: string; caption?: string; options?: Options },
+    fields: {
+      title?: string;
+      caption?: string;
+      options?: Options;
+      captionSource?: "shared" | "override";
+      consentProof?: string;
+    },
   ) {
-    const row = getPost(this.db, id, platform);
-    editable(row);
-    const { options, ...text } = fields;
-    const previous = optionsSchema.parse(JSON.parse(row.options));
-    // A TikTok edit must explicitly re-approve the changed post contents.
-    const next = {
-      ...previous,
-      ...(platform === "tiktok" ? { consent: false } : {}),
-      ...options,
-    };
+    this.db.transaction(
+      (tx) => {
+        const row = getPost(tx, id, platform);
+        editable(row);
+        const { options, captionSource, caption, title, consentProof } = fields;
+        const follows = captionSource === "shared";
+        const selectedCaption = follows
+          ? getClip(tx, id).sharedCaption
+          : (caption ?? row.caption);
+        const updates = draftOptionsSchema[platform].parse(options ?? {});
+        const next = { ...optionsFor(row), ...updates };
+        if (platform === "tiktok") {
+          const text = selectedCaption || (title ?? row.title);
+          // Forms confirm the text last shown; CLI/API clients can provide the exact text inline.
+          const reviewed =
+            consentProof !== undefined
+              ? consentProof === tiktokConsentProof(text)
+              : (!follows && !!caption) ||
+                (!selectedCaption && title !== undefined);
+          next.consent = !!options?.consent && reviewed;
+        }
+        tx.update(posts)
+          .set({
+            title,
+            caption: selectedCaption,
+            captionOverride:
+              !follows &&
+              (captionSource === "override" ||
+                caption !== undefined ||
+                row.captionOverride),
+            options: JSON.stringify(next),
+            status: "draft",
+            updatedAt: Date.now(),
+          })
+          .where(eq(posts.id, row.id))
+          .run();
+      },
+      { behavior: "immediate" },
+    );
+  }
+
+  saveSharedCaption(
+    clipId: string,
+    caption: string,
+    {
+      saveAs,
+      youtubeTitle,
+    }: { saveAs?: string; youtubeTitle?: string | null } = {},
+  ) {
+    if (saveAs && !caption.trim())
+      throw new Problem("Enter a caption before saving a template.");
+    this.db.transaction(
+      (tx) => {
+        getClip(tx, clipId);
+        if (saveAs)
+          tx.insert(captionTemplates)
+            .values({
+              name: saveAs,
+              caption,
+              youtubeTitle: youtubeTitle ?? null,
+            })
+            .onConflictDoUpdate({
+              target: captionTemplates.name,
+              set: { caption, youtubeTitle: youtubeTitle ?? null },
+            })
+            .run();
+        tx.update(clips)
+          .set({ sharedCaption: caption })
+          .where(eq(clips.id, clipId))
+          .run();
+        const followers = tx
+          .select()
+          .from(posts)
+          .where(
+            and(
+              eq(posts.clipId, clipId),
+              eq(posts.captionOverride, false),
+              inArray(posts.status, editStates),
+              ne(posts.caption, caption),
+            ),
+          )
+          .all();
+        const now = Date.now();
+        if (youtubeTitle)
+          tx.update(posts)
+            .set({ title: youtubeTitle, updatedAt: now })
+            .where(
+              and(
+                eq(posts.clipId, clipId),
+                eq(posts.platform, "youtube"),
+                eq(posts.title, ""),
+                inArray(posts.status, editStates),
+              ),
+            )
+            .run();
+        for (const post of followers) {
+          const options = optionsFor(post);
+          tx.update(posts)
+            .set({
+              caption,
+              options:
+                post.platform === "tiktok" && options.consent
+                  ? JSON.stringify({ ...options, consent: false })
+                  : undefined,
+              updatedAt: now,
+            })
+            .where(eq(posts.id, post.id))
+            .run();
+        }
+      },
+      { behavior: "immediate" },
+    );
+  }
+
+  applyTemplate(clipId: string, name: string) {
+    const template = requireValue(
+      this.db
+        .select()
+        .from(captionTemplates)
+        .where(eq(captionTemplates.name, name))
+        .get(),
+      "Caption template not found.",
+    );
+    this.saveSharedCaption(clipId, template.caption, {
+      youtubeTitle: template.youtubeTitle,
+    });
+  }
+
+  deleteTemplate(name: string) {
     this.db
-      .update(posts)
-      .set({
-        ...text,
-        options: JSON.stringify(next),
-        status: "draft",
-        updatedAt: Date.now(),
-      })
-      .where(eq(posts.id, row.id))
+      .delete(captionTemplates)
+      .where(eq(captionTemplates.name, name))
       .run();
   }
 
@@ -214,7 +392,8 @@ export class Posts {
   private prepare(tx: Writer, post: Post, when: number) {
     editable(post);
     const { clip, render, size } = this.renderFor(tx, post);
-    eligible(post, clip.duration, size);
+    const options = optionsFor(post);
+    eligible(post, clip.duration, size, options);
     const accountId = this.policy.accountId(post.platform);
     if (!accountId)
       throw new Problem(
@@ -232,7 +411,7 @@ export class Posts {
         `${post.platform} calendar cap reached for that day.`,
         409,
       );
-    return { renderId: render.id, accountId };
+    return { renderId: render.id, accountId, options: JSON.stringify(options) };
   }
 
   private queue(tx: Writer, post: Post, when: number, now: number) {
@@ -387,7 +566,18 @@ export class Posts {
           .where(and(eq(jobs.kind, "publish"), eq(jobs.refId, post.id)))
           .run();
         tx.update(posts)
-          .set({ status: "cancelled", error: null, updatedAt: Date.now() })
+          .set({
+            status: "cancelled",
+            error: null,
+            caption: post.captionOverride
+              ? post.caption
+              : getClip(tx, id).sharedCaption,
+            options:
+              platform === "tiktok"
+                ? JSON.stringify({ ...optionsFor(post), consent: false })
+                : undefined,
+            updatedAt: Date.now(),
+          })
           .where(eq(posts.id, post.id))
           .run();
       },

@@ -1,25 +1,32 @@
 import { z } from "zod";
-import { platforms, presets } from "../db/schema";
+import { platforms } from "../db/schema";
+import { formatTreatment, legacyTreatment } from "../render/treatment";
+import { Problem } from "../domain/errors";
 import { optionsSchema } from "../domain/posts";
 
 export const clipId = z.uuid();
 export const platformId = z.enum(platforms);
 const ids = z.array(clipId).min(1).max(1000);
 const targets = z.array(platformId).min(1).max(3);
-const treatment = {
-  preset: z.enum(presets),
-  cropX: z.number().min(0).max(1).optional(),
-};
+const editTreatment = { action: z.literal("treat"), ids };
 const postKey = { id: clipId, platform: platformId };
 
 export const actionSchema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("treat"), ids, ...treatment }),
+  z.discriminatedUnion("preset", [
+    legacyTreatment.extend(editTreatment),
+    formatTreatment.extend(editTreatment),
+  ]),
   z.object({ action: z.enum(["render", "approve", "reject"]), ids }),
   z.object({
     action: z.literal("caption"),
     ...postKey,
     title: z.string().max(500).optional(),
     caption: z.string().max(10000).optional(),
+    captionSource: z.enum(["shared", "override"]).optional(),
+    consentProof: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional(),
     options: optionsSchema.optional(),
   }),
   z.object({
@@ -47,7 +54,7 @@ export const actionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.enum(["pause", "resume", "links_on", "links_off"]) }),
   z.object({ action: z.literal("purge"), dryRun: z.boolean() }),
 ]);
-export type Action = z.infer<typeof actionSchema>;
+export type Action = z.input<typeof actionSchema>;
 
 const str = (form: URLSearchParams, key: string) => form.get(key) ?? undefined;
 const checked = (form: URLSearchParams, key: string) => form.has(key);
@@ -60,6 +67,13 @@ export function queueAction(form: URLSearchParams, id?: string) {
       ids,
       preset: str(form, "preset"),
       cropX: Number(str(form, "cropX") ?? 0.5),
+      layout:
+        str(form, "preset") === "format"
+          ? readLayout(form.get("layout"))
+          : undefined,
+      normalizeAudio: form.has("audioSetting")
+        ? checked(form, "normalizeAudio")
+        : undefined,
     };
   if (action === "crop" || action === "blur_fit")
     return { action: "treat", ids, preset: action };
@@ -73,6 +87,13 @@ export function queueAction(form: URLSearchParams, id?: string) {
       when: str(form, "when"),
     };
   return { action, ids };
+}
+function readLayout(raw: string | null): unknown {
+  try {
+    return JSON.parse(raw ?? "null");
+  } catch {
+    throw new Problem("Invalid video format.");
+  }
 }
 
 export function postAction(
@@ -89,15 +110,17 @@ export function postAction(
       when: str(form, "when"),
     };
   if (action === "caption") {
+    const privacy = str(form, "privacy");
+    const visibility = privacy === undefined ? {} : { privacy };
     const options =
       platform === "youtube"
         ? {
-            privacy: str(form, "privacy"),
+            ...visibility,
             madeForKids: checked(form, "madeForKids"),
           }
         : platform === "tiktok"
           ? {
-              privacy: str(form, "privacy"),
+              ...visibility,
               comments: checked(form, "comments"),
               duet: checked(form, "duet"),
               stitch: checked(form, "stitch"),
@@ -110,6 +133,8 @@ export function postAction(
       platform,
       title: str(form, "title"),
       caption: str(form, "caption"),
+      captionSource: str(form, "captionSource"),
+      consentProof: str(form, "consentProof"),
       options,
     };
   }

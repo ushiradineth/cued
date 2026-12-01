@@ -1,10 +1,15 @@
 import { mkdir } from "node:fs/promises";
 import { z } from "zod";
-import type { Preset } from "../db/schema";
 import type { MediaStore } from "../media/store";
+import type { Rect } from "./format-geometry";
+import type { RenderTreatment } from "./treatment";
 
 export type Encoder = "h264_videotoolbox" | "libx264";
-export type Treatment = { preset: Preset; cropX: number };
+
+// Target -16 LUFS for social playback with -1.5 dBTP headroom before AAC.
+// loudnorm can emit non-finite samples on silence, which AAC rejects.
+const audioNormalizationFilter =
+  "loudnorm=I=-16:TP=-1.5:LRA=11,aeval='if(isnan(val(ch))+isinf(val(ch)),0,val(ch))':c=same";
 
 export async function capture(argv: string[], timeoutMs = 60_000) {
   const proc = Bun.spawn(argv, {
@@ -75,9 +80,16 @@ export async function probe(path: string) {
   const rotation =
     video.side_data_list?.find((d) => d.rotation !== undefined)?.rotation ?? 0;
   const swapped = Math.abs(rotation % 180) === 90;
+  const [sarWidth = 1, sarHeight = 1] = (video.sample_aspect_ratio ?? "1:1")
+    .split(":")
+    .map(Number);
+  const sar = sarWidth > 0 && sarHeight > 0 ? sarWidth / sarHeight : 1;
   return {
     duration: result.format.duration,
-    width: swapped ? video.height : video.width,
+    width: Math.max(
+      2,
+      Math.round(swapped ? video.height / sar : video.width * sar),
+    ),
     height: swapped ? video.width : video.height,
     fps,
     codec: video.codec_name,
@@ -96,16 +108,32 @@ export async function detectEncoder(): Promise<Encoder> {
   throw new Error("ffmpeg needs h264_videotoolbox or libx264.");
 }
 
+function videoFilter(treatment: RenderTreatment) {
+  const square = "scale=trunc(iw*sar/2)*2:ih,setsar=1";
+  const bg =
+    "scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=12:2,eq=brightness=-0.13,scale=1080:1920,setsar=1";
+  if (treatment.preset === "format") {
+    const { source, gameplay, overlay } = treatment.geometry;
+    const layer = (crop: Rect, output: Rect) =>
+      `crop=${crop.width}:${crop.height}:${crop.x}:${crop.y},scale=${output.width}:${output.height},setsar=1`;
+    const fitted = `scale=${source.width}:${source.height},setsar=1,split=${overlay ? "3[bg][fg][hud]" : "2[bg][fg]"};[bg]${bg}[back];[fg]${layer(gameplay.crop, gameplay.output)}[front];[back][front]overlay=${gameplay.output.x}:${gameplay.output.y}`;
+    return overlay
+      ? `${fitted}[game];[hud]${layer(overlay.crop, overlay.output)}[feed];[game][feed]overlay=${overlay.output.x}:${overlay.output.y}`
+      : fitted;
+  }
+  if (treatment.preset === "crop") {
+    const x = Math.max(0, Math.min(1, treatment.cropX));
+    return `${square},crop='trunc(min(iw,ih*9/16)/2)*2':'trunc(min(ih,iw*16/9)/2)*2':'(iw-ow)*${x}':'(ih-oh)/2',scale=1080:1920,setsar=1`;
+  }
+  return `${square},split[bg][fg];[bg]${bg}[back];[fg]scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[front];[back][front]overlay=(W-w)/2:(H-h)/2`;
+}
+
 export function renderArgs(
   input: string,
   output: string,
-  treatment: Treatment,
+  treatment: RenderTreatment,
   encoder: Encoder,
 ) {
-  const x = Math.max(0, Math.min(1, treatment.cropX));
-  const square = "scale=trunc(iw*sar/2)*2:ih,setsar=1";
-  const crop = `${square},crop='trunc(min(iw,ih*9/16)/2)*2':'trunc(min(ih,iw*16/9)/2)*2':'(iw-ow)*${x}':'(ih-oh)/2',scale=1080:1920,setsar=1`;
-  const fit = `${square},split[bg][fg];[bg]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,boxblur=12:2,eq=brightness=-0.13,scale=1080:1920,setsar=1[back];[fg]scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[front];[back][front]overlay=(W-w)/2:(H-h)/2`;
   return [
     "ffmpeg",
     "-hide_banner",
@@ -116,7 +144,7 @@ export function renderArgs(
     "-i",
     input,
     "-filter_complex",
-    `[0:V:0]${treatment.preset === "crop" ? crop : fit}[vertical]`,
+    `[0:V:0]${videoFilter(treatment)}[vertical]`,
     "-map",
     "[vertical]",
     "-map",
@@ -134,6 +162,8 @@ export function renderArgs(
     ...(encoder === "libx264"
       ? ["-preset", "fast", "-crf", "19", "-maxrate", "16M", "-bufsize", "24M"]
       : ["-b:v", "12M", "-maxrate", "16M", "-bufsize", "24M"]),
+    // An output audio filter only runs if the optional audio map matched.
+    ...(treatment.normalizeAudio ? ["-af", audioNormalizationFilter] : []),
     "-c:a",
     "aac",
     "-ar",

@@ -1,7 +1,10 @@
 import { hostname } from "node:os";
 import { join } from "node:path";
+import { createWriteStream } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
+import { Writable } from "node:stream";
 import { z } from "zod";
+import { renderTreatment } from "../render/treatment";
 import { capture, detectEncoder, renderArgs } from "../render/video";
 
 const claimResult = z.object({
@@ -11,10 +14,7 @@ const claimResult = z.object({
       token: z.uuid(),
       clipId: z.uuid(),
       version: z.number(),
-      treatment: z.object({
-        preset: z.enum(["crop", "blur_fit"]),
-        cropX: z.number(),
-      }),
+      treatment: renderTreatment,
     })
     .nullable(),
 });
@@ -69,7 +69,11 @@ export async function main() {
         await (
           await call(
             "/worker/claim",
-            json({ name: env.SHUCLIPS_WORKER_NAME ?? hostname() }),
+            json({
+              name: env.SHUCLIPS_WORKER_NAME ?? hostname(),
+              audioNormalization: true,
+              videoFormats: true,
+            }),
           )
         ).json(),
       );
@@ -93,9 +97,15 @@ export async function main() {
       try {
         const original = join(dir, "original.mp4");
         const output = join(dir, "vertical.mp4");
-        await Bun.write(
-          original,
-          await call(`${route}/original`, {}, job.token, 30 * 60_000),
+        const response = await call(
+          `${route}/original`,
+          {},
+          job.token,
+          30 * 60_000,
+        );
+        if (!response.body) throw new Error("Original download had no body.");
+        await response.body.pipeTo(
+          Writable.toWeb(createWriteStream(original, { mode: 0o600 })),
         );
         let used = encoder;
         try {
