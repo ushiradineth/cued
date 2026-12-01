@@ -1,4 +1,14 @@
-import { and, asc, desc, eq, gte, inArray, isNotNull, lt } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+} from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client";
 import { attempts, clips, jobs, posts } from "../db/schema";
@@ -201,7 +211,7 @@ export class Posts {
       .filter((row) => row.id !== skip).length;
   }
 
-  private queue(tx: Writer, post: Post, when: number, now: number) {
+  private prepare(tx: Writer, post: Post, when: number) {
     editable(post);
     const { clip, render, size } = this.renderFor(tx, post);
     eligible(post, clip.duration, size);
@@ -222,12 +232,16 @@ export class Posts {
         `${post.platform} calendar cap reached for that day.`,
         409,
       );
+    return { renderId: render.id, accountId };
+  }
+
+  private queue(tx: Writer, post: Post, when: number, now: number) {
+    const target = this.prepare(tx, post, when);
     tx.update(posts)
       .set({
         status: "queued",
         scheduledAt: when,
-        renderId: render.id,
-        accountId,
+        ...target,
         error: null,
         note: null,
         attempts: 0,
@@ -287,14 +301,36 @@ export class Posts {
     );
   }
 
-  auto(date: string, time: string, platforms: Platform[]) {
+  auto(
+    date: string,
+    time: string,
+    platforms: Platform[],
+    {
+      every = "day",
+      stagger = 0,
+      preview = false,
+    }: {
+      every?: "day" | "week" | undefined;
+      stagger?: number | undefined;
+      preview?: boolean;
+    } = {},
+  ) {
     const now = Date.now();
-    const start = localToMillis(`${date}T${time}`, this.policy.timeZone);
+    const zone = this.policy.timeZone;
+    const start = localToMillis(`${date}T${time}`, zone);
     if (start < now) throw new Problem("The first slot is in the past.");
+    const [hour, minute] = time.split(":").map(Number);
+    const step = every === "week" ? 7 : 1;
     return this.db.transaction(
       (tx) => {
         let count = 0;
-        for (const platform of new Set(platforms)) {
+        const clipIds = new Set<string>();
+        let through: string | null = null;
+        for (const [i, platform] of [...new Set(platforms)].entries()) {
+          const minutes = hour * 60 + minute + i * stagger;
+          if (minutes >= 24 * 60)
+            throw new Problem("The platform stagger must end before midnight.");
+          const slotTime = `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
           let next = date;
           const draftPosts = tx
             .select({ post: posts })
@@ -310,27 +346,28 @@ export class Posts {
             .orderBy(asc(clips.createdAt), asc(posts.id))
             .all();
           for (const { post } of draftPosts) {
-            for (let day = 0; day <= 366; day++) {
-              if (day === 366)
+            for (let offset = 0; ; offset += step) {
+              if (offset >= 366)
                 throw new Problem(
                   "Could not find a free slot within a year.",
                   409,
                 );
-              const when = localToMillis(
-                `${next}T${time}`,
-                this.policy.timeZone,
-              );
-              next = plusDays(next, 1);
+              const day = next;
+              const when = localToMillis(`${day}T${slotTime}`, zone);
+              next = plusDays(day, step);
               if (this.countAt(tx, platform, when) > 0) continue;
-              this.queue(tx, post, when, now);
+              if (preview) this.prepare(tx, post, when);
+              else this.queue(tx, post, when, now);
+              clipIds.add(post.clipId);
+              if (through === null || day > through) through = day;
               count++;
               break;
             }
           }
         }
-        return { count };
+        return { count, clips: clipIds.size, through };
       },
-      { behavior: "immediate" },
+      { behavior: preview ? "deferred" : "immediate" },
     );
   }
 
@@ -436,10 +473,37 @@ export class Posts {
       .run();
   }
 
-  calendar(week: string) {
+  unscheduled() {
+    const drafts = this.db
+      .select({
+        id: clips.id,
+        name: clips.originalName,
+        platform: posts.platform,
+      })
+      .from(clips)
+      .innerJoin(posts, eq(posts.clipId, clips.id))
+      .where(
+        and(
+          eq(clips.approvedVersion, clips.version),
+          isNull(clips.rejectedAt),
+          eq(posts.status, "draft"),
+        ),
+      )
+      .orderBy(asc(clips.createdAt), asc(clips.id))
+      .all();
+    return [...Map.groupBy(drafts, (draft) => draft.id)].map(
+      ([id, entries]) => ({
+        id,
+        name: entries[0].name,
+        platforms: entries.map(({ platform }) => platform),
+      }),
+    );
+  }
+
+  calendar(startDate: string, count = 7) {
     const zone = this.policy.timeZone;
-    const start = localToMillis(`${week}T00:00`, zone);
-    const end = localToMillis(`${plusDays(week, 7)}T00:00`, zone);
+    const start = localToMillis(`${startDate}T00:00`, zone);
+    const end = localToMillis(`${plusDays(startDate, count)}T00:00`, zone);
     const scheduled = this.db
       .select({
         id: posts.id,
@@ -448,6 +512,8 @@ export class Posts {
         platform: posts.platform,
         status: posts.status,
         scheduledAt: posts.scheduledAt,
+        attempts: posts.attempts,
+        remoteRef: posts.remoteRef,
       })
       .from(posts)
       .innerJoin(clips, eq(posts.clipId, clips.id))
@@ -458,18 +524,28 @@ export class Posts {
           lt(posts.scheduledAt, end),
         ),
       )
-      .orderBy(asc(posts.scheduledAt))
+      .orderBy(asc(posts.scheduledAt), asc(posts.id))
       .all();
-    return Array.from({ length: 7 }, (_, i) => {
-      const date = plusDays(week, i);
+    const byDate = Map.groupBy(
+      scheduled.flatMap(({ attempts, remoteRef, ...item }) => {
+        if (item.scheduledAt === null) return [];
+        const local = localDateTime(item.scheduledAt, zone);
+        return [
+          {
+            ...item,
+            localTime: local.slice(11),
+            date: local.slice(0, 10),
+            movable: item.status === "queued" && !attempts && !remoteRef,
+          },
+        ];
+      }),
+      (item) => item.date,
+    );
+    return Array.from({ length: count }, (_, i) => {
+      const date = plusDays(startDate, i);
       return {
         date,
-        items: scheduled
-          .filter((item) => localDate(item.scheduledAt!, zone) === date)
-          .map((item) => ({
-            ...item,
-            localTime: localDateTime(item.scheduledAt!, zone).slice(11),
-          })),
+        items: byDate.get(date) ?? [],
       };
     });
   }

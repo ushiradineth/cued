@@ -35,6 +35,8 @@ export const actionSchema = z.discriminatedUnion("action", [
     date: z.string(),
     time: z.string(),
     platforms: targets,
+    every: z.enum(["day", "week"]).optional(),
+    stagger: z.number().int().min(0).max(180).optional(),
   }),
   z.object({ action: z.enum(["retry", "cancel", "manual"]), ...postKey }),
   z.object({

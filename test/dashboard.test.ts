@@ -1,0 +1,291 @@
+import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { and, eq } from "drizzle-orm";
+import { loadConfig } from "../src/config";
+import { openDb } from "../src/db/client";
+import { jobs, posts, renders } from "../src/db/schema";
+import { addClip, setReview } from "../src/domain/clips";
+import { localDate, localToMillis, plusDays } from "../src/domain/time";
+import { AccountVault } from "../src/jobs/accounts";
+import { MediaStore } from "../src/media/store";
+import { createApp } from "../src/web/app";
+
+async function fixture() {
+  const data = await mkdtemp(join(tmpdir(), "shuclips-calendar-"));
+  const config = loadConfig({
+    SHUCLIPS_DATA: data,
+    SHUCLIPS_API_TOKEN: "a".repeat(32),
+    SHUCLIPS_WORKER_TOKEN: "w".repeat(32),
+    SHUCLIPS_TOKEN_KEY: "11".repeat(32),
+    SHUCLIPS_TIME_ZONE: "Asia/Dubai",
+    SHUCLIPS_YOUTUBE_CLIENT_ID: "youtube-client",
+    SHUCLIPS_YOUTUBE_CLIENT_SECRET: "youtube-secret",
+    SHUCLIPS_TIKTOK_CLIENT_ID: "tiktok-client",
+    SHUCLIPS_TIKTOK_CLIENT_SECRET: "tiktok-secret",
+    SHUCLIPS_PUBLIC_ORIGIN: "https://media.example.test",
+    SHUCLIPS_LINK_KEY: "22".repeat(32),
+  });
+  const db = openDb(":memory:");
+  const vault = new AccountVault(db, config);
+  const media = new MediaStore(data, 0);
+  const { app } = createApp(db, config, media, vault);
+  const headers = { Authorization: `Bearer ${config.apiToken}` };
+  const get = (path: string) => app.request(path, { headers });
+  const post = (
+    path: string,
+    fields: ConstructorParameters<typeof URLSearchParams>[0],
+  ) =>
+    app.request(path, {
+      method: "POST",
+      headers,
+      body: new URLSearchParams(fields),
+    });
+  const clip = (originalName: string) => {
+    const id = crypto.randomUUID();
+    const now = Date.now();
+    addClip(
+      db,
+      {
+        id,
+        originalName,
+        sha256: id,
+        duration: 8,
+        width: 1920,
+        height: 1080,
+        fps: 60,
+        createdAt: now,
+      },
+      now,
+    );
+    db.update(renders)
+      .set({ status: "ready", size: 1234 })
+      .where(eq(renders.clipId, id))
+      .run();
+    setReview(db, id, true);
+    return id;
+  };
+  return {
+    db,
+    config,
+    vault,
+    app,
+    get,
+    post,
+    clip,
+    async close() {
+      db.$client.close();
+      await rm(data, { recursive: true, force: true });
+    },
+  };
+}
+
+test("Calendar month reads scheduled posts across weeks using the configured time zone", async () => {
+  const f = await fixture();
+  try {
+    const id = f.clip("after-midnight.mp4");
+    f.db
+      .update(posts)
+      .set({
+        status: "queued",
+        scheduledAt: Date.parse("2026-12-14T21:30:00Z"),
+      })
+      .where(eq(posts.clipId, id))
+      .run();
+    const result = await f.get("/calendar?month=2026-12");
+    expect(result.status).toBe(200);
+    const page = await result.text();
+    expect(page).toContain("December 2026");
+    expect(page).toContain('data-drop-date="2026-12-15"');
+    expect(page).toContain("01:30");
+    expect(page).toContain("/calendar?month=2027-01");
+    expect((await f.get("/calendar?month=2026-13")).status).toBe(400);
+    expect(
+      await (await f.get("/calendar?week=2026-12-01")).text(),
+    ).not.toContain("01:30");
+    expect(await (await f.get("/calendar?week=2026-12-15")).text()).toContain(
+      "01:30",
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test("Auto-fill preview leaves posts and jobs untouched; apply uses cadence and stagger", async () => {
+  const f = await fixture();
+  try {
+    const ids = [f.clip("first.mp4"), f.clip("second.mp4")];
+    for (const platform of ["youtube", "tiktok"] as const) {
+      f.vault.store(platform, {
+        id: `${platform}-fixture`,
+        accessToken: "fixture-oauth-token",
+        scopes: [],
+        expiresAt: Date.now() + 60_000,
+      });
+    }
+    f.db
+      .update(posts)
+      .set({
+        title: "Test clip",
+        options: JSON.stringify({
+          privacy: "private",
+          madeForKids: false,
+          consent: true,
+        }),
+      })
+      .run();
+    await f.post("/ui/system", { action: "pause" });
+    await f.post("/ui/system", { action: "links_on" });
+    const date = plusDays(localDate(Date.now(), f.config.timeZone), 2);
+    const fields = [
+      ["date", date],
+      ["time", "18:00"],
+      ["every", "week"],
+      ["stagger", "30"],
+      ["platform", "youtube"],
+      ["platform", "tiktok"],
+    ];
+    const before = f.db.select().from(jobs).all();
+    const preview = await f.post("/ui/calendar", [
+      ...fields,
+      ["action", "auto_preview"],
+    ]);
+    expect(preview.status).toBe(200);
+    expect(await preview.text()).toContain("2 clips · 4 posts");
+    expect(f.db.select().from(jobs).all()).toEqual(before);
+    expect(
+      f.db
+        .select()
+        .from(posts)
+        .all()
+        .every((p) => p.status === "draft"),
+    ).toBe(true);
+    const applied = await f.post("/ui/calendar", [
+      ...fields,
+      ["action", "auto"],
+    ]);
+    expect(applied.status).toBe(303);
+    for (const [platform, time] of [
+      ["youtube", "18:00"],
+      ["tiktok", "18:30"],
+    ] as const) {
+      const queued = f.db
+        .select()
+        .from(posts)
+        .where(eq(posts.platform, platform))
+        .all();
+      expect(queued.map((p) => p.clipId).sort()).toEqual(ids.sort());
+      expect(queued.every((p) => p.status === "queued")).toBe(true);
+      expect(queued.map((p) => p.scheduledAt).sort()).toEqual(
+        [date, plusDays(date, 7)].map((day) =>
+          localToMillis(`${day}T${time}`, f.config.timeZone),
+        ),
+      );
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+test("System reads connected scope metadata without exposing tokens and keeps its existing controls", async () => {
+  const f = await fixture();
+  try {
+    f.vault.store("youtube", {
+      id: "youtube-fixture",
+      name: "Fixture channel",
+      accessToken: "do-not-render-this-token",
+      scopes: ["youtube.upload"],
+      expiresAt: Date.now() + 60_000,
+    });
+    const state = async () => (await f.get("/api/system")).json();
+    const initial = await (await f.get("/system")).text();
+    expect(initial).toContain("Fixture channel");
+    expect(initial).toContain("youtube.upload");
+    expect(initial).toContain('action="/oauth/youtube/start"');
+    expect(initial).not.toContain("do-not-render-this-token");
+    expect(initial).not.toContain(f.config.apiToken);
+    expect((await f.post("/ui/system", { action: "pause" })).status).toBe(303);
+    expect((await state()).paused).toBe(true);
+    expect((await f.post("/ui/system", { action: "links_on" })).status).toBe(
+      303,
+    );
+    expect((await state()).publicLinks).toBe(true);
+    const cleanup = await f.post("/ui/system", { action: "purge_preview" });
+    expect(cleanup.status).toBe(200);
+    expect(await cleanup.text()).toContain("no files deleted");
+    expect((await f.post("/ui/system", { action: "links_off" })).status).toBe(
+      303,
+    );
+    expect((await state()).publicLinks).toBe(false);
+    expect((await state()).accounts[0].connected).toBe(true);
+  } finally {
+    await f.close();
+  }
+});
+
+test("Clip Detail reviews the saved caption before Publish Now and keeps errors on the platform panel", async () => {
+  const f = await fixture();
+  try {
+    const id = f.clip("clutch.mp4");
+    const detail = `/clips/${id}`;
+    const target = `/ui${detail}/posts/youtube`;
+    const status = () =>
+      f.db
+        .select({ status: posts.status })
+        .from(posts)
+        .where(and(eq(posts.clipId, id), eq(posts.platform, "youtube")))
+        .get()?.status;
+    f.vault.store("youtube", {
+      id: "fixture-youtube",
+      name: "Fixture channel",
+      accessToken: "fixture-private-token",
+      scopes: ["youtube.upload"],
+      expiresAt: Date.now() + 60_000,
+    });
+    await f.post("/ui/system", { action: "pause" });
+    const draft = await f.post(target, {
+      action: "caption",
+      title: "Dust II clutch",
+      caption: "One round left.",
+      privacy: "unlisted",
+    });
+    expect(draft.headers.get("Location")).toBe(`${detail}#youtube`);
+    const invalid = await f.post(target, {
+      action: "schedule",
+      when: "2020-01-01T08:00",
+    });
+    expect(invalid.status).toBe(400);
+    const error = await invalid.text();
+    expect(error).toContain("The scheduled time is in the past.");
+    expect(error).toContain("Save draft");
+    const preview = await f.post(target, { action: "publish_preview" });
+    expect(preview.status).toBe(200);
+    const html = await preview.text();
+    expect(html).toContain(`Publish ${id.slice(0, 8)} to YouTube now?`);
+    expect(html).toContain("One round left.");
+    expect(html).toContain("Fixture channel");
+    expect(html).not.toContain("fixture-private-token");
+    expect(status()).toBe("draft");
+    const applied = await f.post(target, { action: "publish" });
+    expect(applied.headers.get("Location")).toBe(`${detail}#youtube`);
+    expect(status()).toBe("queued");
+  } finally {
+    await f.close();
+  }
+});
+
+test("Unknown dashboard routes provide navigation without exposing any page before authentication", async () => {
+  const f = await fixture();
+  try {
+    const response = await f.get("/not-a-page");
+    expect(response.status).toBe(404);
+    expect(await response.text()).toContain("Back to Queue");
+    expect((await f.get(`/clips/${crypto.randomUUID()}`)).status).toBe(404);
+    const unauthenticated = await f.app.request("/not-a-page");
+    expect(unauthenticated.status).toBe(401);
+    expect(await unauthenticated.text()).not.toContain("Back to Queue");
+  } finally {
+    await f.close();
+  }
+});

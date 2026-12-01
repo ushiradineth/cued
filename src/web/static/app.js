@@ -15,7 +15,6 @@ function initQueue() {
     "aria-expanded",
     String(!queue.querySelector("#queue-upload-panel").hidden),
   );
-  document.querySelector("[data-queue-shortcuts]").hidden = false;
   const form = queue.querySelector("#queue-actions");
   if (!form) return;
   const master = queue.querySelector("#queue-select-all");
@@ -66,11 +65,17 @@ document.addEventListener("submit", (event) => {
     event.preventDefault();
   if (
     event.submitter?.matches("[data-confirm-publish]") &&
-    !window.confirm("Publish the saved draft now?")
+    !window.confirm("Retry this post using its saved export?")
+  )
+    event.preventDefault();
+  if (
+    event.submitter?.matches("[data-confirm-purge]") &&
+    !window.confirm("Delete all files currently eligible for cleanup?")
   )
     event.preventDefault();
 });
 
+let goUntil = 0;
 document.addEventListener("keydown", (event) => {
   if (
     event.defaultPrevented ||
@@ -78,17 +83,70 @@ document.addEventListener("keydown", (event) => {
     event.altKey ||
     event.ctrlKey ||
     event.metaKey ||
-    event.shiftKey
+    (event.shiftKey && event.key !== "?")
   )
     return;
   const target = event.target;
   if (
     !(target instanceof Element) ||
     target.closest(
-      "input, select, textarea, button, [contenteditable], video, summary",
+      "input, select, textarea, button, [contenteditable], summary, dialog",
     )
   )
     return;
+  if (document.querySelector("dialog[open]")) return;
+  const key = event.key;
+  const help = document.querySelector("#keyboard-shortcuts");
+  if (help && !event.repeat) {
+    if (key === "?") {
+      event.preventDefault();
+      goUntil = 0;
+      help.showModal();
+      return;
+    }
+    if (key === "g") {
+      event.preventDefault();
+      goUntil = performance.now() + 1000;
+      return;
+    }
+    const next =
+      goUntil > performance.now()
+        ? { q: "/", c: "/calendar", s: "/system" }[key]
+        : undefined;
+    goUntil = 0;
+    if (next) {
+      event.preventDefault();
+      window.location.assign(next);
+      return;
+    }
+  }
+  const clip = document.querySelector("[data-clip-workspace]");
+  if (clip && (key === "[" || key === "]")) {
+    const adjacent = document.querySelector(
+      key === "[" ? "[data-clip-previous]" : "[data-clip-next]",
+    );
+    if (adjacent) {
+      event.preventDefault();
+      adjacent.click();
+    }
+    return;
+  }
+  if (clip && (key === "," || key === ".")) {
+    const source = clip.querySelector("[data-source-video]");
+    const fps = Number(clip.dataset.fps);
+    if (source?.readyState && fps > 0) {
+      event.preventDefault();
+      source.pause();
+      source.currentTime = Math.max(
+        0,
+        Math.min(
+          source.duration,
+          source.currentTime + (key === "." ? 1 : -1) / fps,
+        ),
+      );
+    }
+    return;
+  }
   const queue = document.querySelector("#queue-results");
   if (
     !queue ||
@@ -97,7 +155,6 @@ document.addEventListener("keydown", (event) => {
       target.id !== "main")
   )
     return;
-  const key = event.key;
   if (key === "/") {
     event.preventDefault();
     document.querySelector("#queue-filter-select")?.focus();
@@ -145,6 +202,15 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+document
+  .querySelector("#keyboard-shortcuts")
+  ?.addEventListener("keydown", (event) => {
+    if (event.key === "?") {
+      event.preventDefault();
+      event.currentTarget.close();
+    }
+  });
+
 document.addEventListener("htmx:afterSettle", (event) => {
   const element = event.detail?.elt;
   if (element?.id === "queue-results") {
@@ -152,29 +218,168 @@ document.addEventListener("htmx:afterSettle", (event) => {
     element.querySelector("#queue-filter-select")?.focus();
   }
 });
-let draggedPost;
-document.addEventListener("dragstart", (event) => {
-  const item = event.target.closest?.("[data-calendar-id]");
-  if (!item || !event.dataTransfer) return;
-  draggedPost = item;
-  event.dataTransfer.setData("text/plain", item.dataset.calendarId);
-  event.dataTransfer.effectAllowed = "move";
-});
-document.addEventListener("dragend", () => {
-  draggedPost = undefined;
-});
-document.addEventListener("dragover", (event) => {
-  if (draggedPost && event.target.closest?.("[data-drop-date]"))
+const entryDialog = document.querySelector("#calendar-entry");
+if (entryDialog) {
+  const form = entryDialog.querySelector("#calendar-entry-form");
+  const submit = entryDialog.querySelector("#calendar-entry-submit");
+  const when = form.elements.namedItem("when");
+  const targets = form.querySelector("[data-entry-platforms]");
+  const title = entryDialog.querySelector("#calendar-entry-title");
+  const name = entryDialog.querySelector("[data-entry-name]");
+  const clipLink = entryDialog.querySelector("[data-entry-clip]");
+  let dragged;
+  let hovered;
+
+  function fillEntry(entry, dateTime) {
+    const platforms = entry.dataset.calendarPlatforms?.split(" ");
+    title.textContent = platforms ? "Schedule clip" : "Reschedule post";
+    name.textContent = entry.dataset.calendarName;
+    clipLink.setAttribute("href", entry.getAttribute("href"));
+    form.elements.namedItem("id").value = entry.dataset.calendarId;
+    when.value = dateTime ?? entry.dataset.calendarWhen ?? "";
+    targets.disabled = !platforms;
+    targets.hidden = !platforms;
+    for (const label of targets.querySelectorAll("label")) {
+      const input = label.querySelector("input");
+      label.hidden = !platforms?.includes(input.value);
+      input.disabled = label.hidden;
+      input.checked = false;
+    }
+    submit.value = platforms ? "schedule" : "move";
+    submit.textContent = platforms ? "Schedule" : "Move";
+  }
+
+  function clearDrop() {
+    hovered?.removeAttribute("data-drop-active");
+    hovered = undefined;
+    dragged = undefined;
+  }
+
+  document.addEventListener("click", (event) => {
+    const entry = event.target.closest?.("a[data-calendar-id]");
+    if (
+      !entry ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey
+    )
+      return;
     event.preventDefault();
-});
-document.addEventListener("drop", (event) => {
-  const day = event.target.closest?.("[data-drop-date]");
-  if (!draggedPost || !day) return;
-  event.preventDefault();
-  const form = draggedPost.querySelector("form");
-  form.elements.namedItem("when").value =
-    `${day.dataset.dropDate}T${draggedPost.dataset.calendarTime}`;
-  form.requestSubmit(form.querySelector('button[value="move"]'));
+    fillEntry(entry);
+    entryDialog.showModal();
+  });
+  document.addEventListener("dragstart", (event) => {
+    const entry = event.target.closest?.("[data-calendar-id]");
+    if (!entry || !event.dataTransfer) return;
+    dragged = entry;
+    event.dataTransfer.setData("text/plain", entry.dataset.calendarId);
+    event.dataTransfer.effectAllowed = "move";
+  });
+  document.addEventListener("dragend", clearDrop);
+  document.addEventListener("dragover", (event) => {
+    const cell = event.target.closest?.("[data-drop-date]");
+    if (!dragged || !cell || cell.dataset.dropDate < when.min.slice(0, 10))
+      return;
+    event.preventDefault();
+    if (hovered !== cell) {
+      hovered?.removeAttribute("data-drop-active");
+      hovered = cell;
+      cell.setAttribute("data-drop-active", "");
+    }
+  });
+  document.addEventListener("dragleave", (event) => {
+    if (
+      hovered &&
+      !(
+        event.relatedTarget instanceof Node &&
+        hovered.contains(event.relatedTarget)
+      )
+    ) {
+      hovered.removeAttribute("data-drop-active");
+      hovered = undefined;
+    }
+  });
+  document.addEventListener("drop", (event) => {
+    const cell = event.target.closest?.("[data-drop-date]");
+    if (!dragged || !cell || cell.dataset.dropDate < when.min.slice(0, 10))
+      return;
+    event.preventDefault();
+    const time = dragged.dataset.calendarWhen?.slice(11) ?? "18:00";
+    const hour = cell.dataset.dropHour;
+    const dateTime = `${cell.dataset.dropDate}T${hour ? `${hour}:${time.slice(3)}` : time}`;
+    fillEntry(dragged, dateTime);
+    clearDrop();
+    if (targets.disabled && when.checkValidity()) form.requestSubmit(submit);
+    else entryDialog.showModal();
+  });
+}
+
+for (const footer of document.querySelectorAll("[data-shortcut-footer]"))
+  footer.hidden = false;
+
+const platformSection = document.querySelector("[data-clip-posts]");
+if (platformSection) {
+  const panels = [...platformSection.querySelectorAll("[data-platform-panel]")];
+  const links = [...platformSection.querySelectorAll("[data-platform-target]")];
+  const show = () => {
+    const hash = window.location.hash.slice(1);
+    const platform = panels.some((panel) => panel.id === hash)
+      ? hash
+      : platformSection.dataset.platform;
+    platformSection.setAttribute("data-enhanced", "");
+    for (const panel of panels) panel.hidden = panel.id !== platform;
+    for (const link of links) {
+      if (link.dataset.platformTarget === platform)
+        link.setAttribute("aria-current", "true");
+      else link.removeAttribute("aria-current");
+    }
+  };
+  for (const link of links) {
+    link.addEventListener("click", (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+        return;
+      event.preventDefault();
+      if (location.hash !== link.hash) history.pushState(null, "", link.hash);
+      show();
+    });
+  }
+  window.addEventListener("hashchange", show);
+  window.addEventListener("popstate", show);
+  show();
+}
+
+const publishConfirmation = document.querySelector(
+  "[data-publish-confirmation]",
+);
+if (publishConfirmation?.showModal) {
+  publishConfirmation.removeAttribute("open");
+  publishConfirmation.showModal();
+  const cancel = publishConfirmation.querySelector("[data-publish-cancel]");
+  cancel.focus();
+  publishConfirmation.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    window.location.replace(cancel.href);
+  });
+}
+
+function updateLength(input) {
+  const counter = document.querySelector(
+    `[data-count-for="${CSS.escape(input.id)}"]`,
+  );
+  if (!counter) return;
+  const length = counter.hasAttribute("data-utf16")
+    ? input.value.length
+    : [...input.value].length;
+  counter.textContent = `${length}/${counter.dataset.limit}`;
+  counter.classList.toggle(
+    "form-error",
+    length > Number(counter.dataset.limit),
+  );
+}
+platformSection?.addEventListener("input", (event) => {
+  if (event.target.matches("input[id], textarea[id]"))
+    updateLength(event.target);
 });
 
 for (const button of document.querySelectorAll("[data-copy-caption]")) {
@@ -184,20 +389,49 @@ for (const button of document.querySelectorAll("[data-copy-caption]")) {
     const saved = document.querySelector("#saved-youtube-caption");
     if (textarea instanceof HTMLTextAreaElement && saved) {
       textarea.value = saved.textContent;
+      updateLength(textarea);
       textarea.focus();
     }
   });
 }
 
 const treatment = document.querySelector("[data-treatment]");
-const strip = document.querySelector("[data-crop-strip]");
-if (treatment && strip) {
+const mediaPanel = document.querySelector("[data-clip-media]");
+if (treatment && mediaPanel) {
   const crop = treatment.elements.namedItem("cropX");
   const preset = treatment.elements.namedItem("preset");
-  const aspect = Number(strip.dataset.width) / Number(strip.dataset.height);
-  const windows = strip.querySelectorAll(".crop-window");
+  const aspect =
+    Number(mediaPanel.dataset.width) / Number(mediaPanel.dataset.height);
+  const windows = mediaPanel.querySelectorAll(".crop-window");
+  const output = treatment.querySelector("[data-crop-value]");
+  const preview = mediaPanel.querySelector("[data-vertical-preview]");
+  const source = mediaPanel.querySelector("[data-source-video]");
+  const vertical = mediaPanel.querySelector("[data-export-video]");
+  const label = mediaPanel.querySelector("[data-vertical-label]");
+  const unsaved = treatment.querySelector("[data-unsaved-treatment]");
   const redrawCrop = () => {
-    const enabled = preset.value === "crop";
+    const selected = preset.value || treatment.dataset.preset;
+    const x = crop.valueAsNumber;
+    const enabled = selected === "crop";
+    const changed =
+      selected !== treatment.dataset.preset ||
+      x !== Number(treatment.dataset.crop);
+    output.value = x.toFixed(2);
+    unsaved.hidden = !changed;
+    if (preview) {
+      preview.dataset.preset = selected;
+      preview.style.setProperty("--crop-position", `${x * 100}%`);
+      preview.hidden = Boolean(vertical) && !changed;
+      if (vertical) {
+        vertical.hidden = changed;
+        if (changed) vertical.pause();
+      }
+      label.textContent = preview.hidden
+        ? `rendered v${vertical.dataset.version}`
+        : enabled
+          ? "crop preview"
+          : "blur fit preview";
+    }
     const width = Math.min(1, 9 / 16 / aspect);
     const height = Math.min(1, aspect / (9 / 16));
     for (const preview of windows) {
@@ -209,12 +443,23 @@ if (treatment && strip) {
       if (!preview.hidden) {
         preview.style.width = `${width * 100}%`;
         preview.style.height = `${height * 100}%`;
-        preview.style.left = `${(1 - width) * crop.valueAsNumber * 100}%`;
+        preview.style.left = `${(1 - width) * x * 100}%`;
         preview.style.top = `${(1 - height) * 50}%`;
       }
     }
   };
+  for (const frame of mediaPanel.querySelectorAll("[data-frame]")) {
+    frame.addEventListener("click", () => {
+      if (source) {
+        source.pause();
+        source.currentTime = Number(frame.dataset.frame);
+      }
+      for (const image of preview?.querySelectorAll("img") ?? [])
+        image.src = frame.dataset.poster;
+    });
+  }
   treatment.addEventListener("input", redrawCrop);
+  treatment.addEventListener("reset", () => setTimeout(redrawCrop, 0));
   redrawCrop();
 }
 

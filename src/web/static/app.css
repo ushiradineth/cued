@@ -101,7 +101,7 @@ main {
 .site-header a:hover {
   color: var(--ink);
 }
-.site-header [aria-current="page"] {
+.site-header :is([aria-current="page"], [aria-current="location"]) {
   color: var(--ink);
   font-weight: 650;
   border-color: var(--ink);
@@ -200,7 +200,7 @@ textarea {
 }
 button,
 select,
-input:not([type="checkbox"]):not([type="range"]),
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
 textarea {
   border: 1px solid var(--edge);
   border-radius: 0.2rem;
@@ -302,21 +302,21 @@ kbd {
   clip-path: inset(50%);
   white-space: nowrap;
 }
-:root.queue-page {
+:root.compact-page {
   font-size: 100%;
 }
-.queue-page body {
+.compact-page body {
   min-block-size: 100dvh;
   display: flex;
   flex-direction: column;
   font-size: 0.8125rem;
 }
-.queue-page main,
-.queue-page .site-header nav {
+.compact-page main,
+.compact-page .site-header nav {
   max-inline-size: none;
   margin: 0;
 }
-.queue-page main {
+.compact-page main {
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -326,16 +326,16 @@ kbd {
 .queue-page main > section {
   margin-block: 0;
 }
-.queue-page .site-header {
+.compact-page .site-header {
   background: var(--page);
 }
-.queue-page .site-header nav {
+.compact-page .site-header nav {
   min-block-size: 2.1875rem;
   gap: 1.5rem;
   padding-inline: 1rem;
   flex-wrap: wrap;
 }
-.queue-page .site-header a {
+.compact-page .site-header a {
   color: var(--ink);
   padding-block: 0.3rem;
   border-block-end-width: 1px;
@@ -552,6 +552,7 @@ kbd {
 }
 .queue-shortcuts span {
   display: inline-block;
+  margin-inline-end: 0.6em;
 }
 .queue-shortcuts kbd {
   border: 0;
@@ -563,7 +564,7 @@ kbd {
     flex-basis: 100%;
     padding-block-end: 0.35rem;
   }
-  .queue-page .site-header nav {
+  .compact-page .site-header nav {
     row-gap: 0.15rem;
   }
 }
@@ -587,41 +588,270 @@ kbd {
   }
 }
 
-.back {
-  margin-block-end: 0.55rem;
+.clip-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  min-block-size: 3.1875rem;
+  padding: 0.5rem 1rem;
+  border-block-end: 1px solid var(--line);
 }
-.clip-title {
+.clip-identity {
+  min-inline-size: 0;
   overflow-wrap: anywhere;
 }
-.metadata {
-  margin-block-end: 0.7rem;
+.clip-identity h1 {
+  display: inline;
+  font-size: inherit;
+  font-weight: inherit;
 }
-.media-grid,
-.post-columns {
+.clip-technical,
+.clip-pager {
+  white-space: nowrap;
+}
+.clip-toolbar a,
+.clip-tabs a,
+.clip-download {
+  color: var(--ink);
+}
+.clip-toolbar a,
+.clip-tabs a {
+  text-decoration: none;
+}
+.clip-toolbar a:hover,
+.clip-tabs a:hover {
+  text-decoration: underline;
+}
+.clip-workspace {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.75rem 1.25rem;
+  grid-template-columns: minmax(0, 0.48fr) minmax(0, 0.52fr);
+  gap: 2rem;
+  padding: 1rem;
 }
-.media-grid video {
-  display: block;
+.clip-workspace h2,
+.clip-workspace h3 {
+  font-size: inherit;
+  font-weight: 640;
+}
+.clip-section {
+  border-block-start: 1px solid var(--line);
+  padding-block: 0.8rem 0.9rem;
+}
+.clip-section h2,
+.clip-section h3 {
+  margin-block-end: 0.45rem;
+}
+.clip-players {
+  display: grid;
+  grid-template-columns: minmax(0, 0.71fr) minmax(0, 0.29fr);
+  align-items: start;
+  gap: 1rem;
+  margin-block-end: 1rem;
+}
+.clip-players p {
+  margin-block-end: 0.45rem;
+}
+.clip-source-picture,
+.clip-vertical-picture {
+  position: relative;
   background: #101113;
-  max-inline-size: 100%;
-  max-block-size: 23rem;
-  inline-size: 100%;
+  overflow: hidden;
 }
-.media-grid .export-video {
-  inline-size: auto;
+.clip-source-picture {
+  aspect-ratio: var(--source-ratio);
+  inline-size: min(100%, calc(16rem * var(--source-ratio)));
+}
+.clip-vertical-picture {
+  aspect-ratio: 9 / 16;
+  inline-size: min(100%, 9rem);
+}
+.clip-players video,
+.vertical-preview {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+}
+.vertical-preview img {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: contain;
+}
+.vertical-preview [data-preview-background] {
+  object-fit: cover;
+  filter: blur(8px) brightness(0.78);
+  transform: scale(1.12);
+}
+.vertical-preview[data-preset="crop"] img {
+  object-fit: cover;
+  object-position: var(--crop-position) center;
+}
+.vertical-preview[data-preset="crop"] [data-preview-background] {
+  display: none;
+}
+.clip-media-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #ddd;
+  padding: 0.45rem;
+  text-align: center;
+}
+.clip-download {
+  display: inline-block;
+  margin-block-start: 0.4rem;
+}
+.clip-presets {
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.clip-presets label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.clip-presets input {
+  margin: 0;
+  min-block-size: 0;
+  padding: 0;
+  accent-color: var(--ink);
+}
+.clip-crop-range {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  border: 1px solid var(--line);
+  padding: 0.45rem 0.5rem;
+  color: var(--ink);
+}
+.clip-crop-range input {
+  inline-size: min(40%, 10rem);
+  margin: 0;
+  accent-color: var(--ink);
+}
+.clip-crop-range output {
+  margin-inline-start: 0.25rem;
+}
+.clip-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.5rem;
+  border-block-end: 1px solid var(--line);
+  padding-block-end: 0.4rem;
+}
+.clip-tabs a {
+  border-block-end: 1px solid transparent;
+  padding-block: 0 0.2rem;
+}
+.clip-tabs [aria-current] {
+  border-block-end-color: var(--ink);
+}
+.clip-workspace .field {
+  gap: 0.38rem;
+  color: var(--muted);
+}
+.post-section,
+.post-content,
+.clip-workspace .draft-form {
+  display: grid;
+  gap: 0.7rem;
+  min-inline-size: 0;
+}
+.post-section {
+  padding-block: 0.7rem 0.9rem;
+}
+.clip-posts:not([data-enhanced]) .post-section + .post-section {
+  border-block-start: 1px solid var(--line);
+}
+.post-state .status[data-state="published"] {
+  font-weight: 550;
+}
+.clip-issue {
+  border: 1px solid var(--line);
+  padding: 0.55rem;
+}
+.clip-page-issue {
+  margin: 0.7rem 1rem 0;
+}
+.post-actions {
+  gap: 0.6rem;
+}
+.post-attempts {
+  padding-block-end: 0;
+}
+.post-attempts .logs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.post-attempts .logs li {
+  display: grid;
+  grid-template-columns: minmax(8.5rem, 25%) minmax(0, 1fr);
+  gap: 0.55rem;
+  border-block-end: 1px solid var(--line);
+  padding-block: 0.6rem;
+  overflow-wrap: anywhere;
+}
+.post-attempts time {
+  color: var(--muted);
+}
+.clip-render-log {
+  background: var(--surface);
+  padding: 0.5rem;
+  margin-block-start: 0.6rem;
+}
+.clip-render-log p {
+  margin-block-start: 0.4rem;
+}
+.error-content {
+  display: grid;
+  gap: 0.65rem;
+  padding: 1rem;
+  border-block-end: 1px solid var(--line);
+}
+.error-content h1 {
+  font-size: 1rem;
+  margin: 0;
+}
+@media (max-width: 68rem) {
+  .clip-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
+  .clip-players {
+    grid-template-columns: minmax(0, 28.5rem) minmax(0, 1fr);
+  }
+}
+@media (max-width: 36rem) {
+  .clip-players {
+    grid-template-columns: minmax(0, 0.7fr) minmax(0, 0.3fr);
+    gap: 0.6rem;
+  }
+  .clip-technical {
+    display: inline-block;
+  }
+  .clip-tabs a {
+    padding-block: 0.3rem;
+  }
 }
 .filmstrip {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 0.2rem;
 }
-.frame {
+.compact-page .clip-workspace button.frame {
   display: block;
   position: relative;
   background: var(--surface);
   overflow: hidden;
+  padding: 0;
 }
 .frame img {
   display: block;
@@ -634,46 +864,539 @@ kbd {
   border: 1px solid #fff;
   box-shadow: 0 0 0 90vw #0008;
 }
-.treatment-tools {
-  margin-block-start: 0.7rem;
+.frame-time {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  padding: 0.1rem 0.25rem;
+  background: var(--page);
+  font-size: 0.6875rem;
 }
-.post-section {
-  border-block-start: 1px solid var(--line);
-  padding-block: 0.7rem 0.95rem;
+.compact-page dialog {
+  max-inline-size: min(29rem, calc(100% - 2rem));
+  min-inline-size: min(20rem, calc(100% - 2rem));
+  background: var(--page);
+  color: var(--ink);
+  border: 1px solid var(--edge);
+  padding: 1rem;
 }
-.post-section > p {
-  margin-block-end: 0.45rem;
+.compact-page dialog::backdrop {
+  background: rgb(0 0 0 / 36%);
 }
-.post-heading p,
-.logs time {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
+.compact-page dialog > * + * {
+  margin-block-start: 0.6rem;
 }
-.post-actions {
-  gap: 0.7rem;
+#keyboard-shortcuts,
+#publish-confirmation {
+  inline-size: min(var(--dialog-size), calc(100% - 2rem));
+  max-inline-size: none;
+  padding: 0;
 }
-.logs {
-  padding-inline-start: 1.25rem;
-  margin-block: 0.25rem 0;
+#keyboard-shortcuts {
+  --dialog-size: 37.5rem;
 }
-.calendar-autofill {
-  border-block-start: 1px solid var(--line);
-  padding-block-start: 0.65rem;
+#publish-confirmation {
+  --dialog-size: 35rem;
 }
-.operation-table th {
-  white-space: nowrap;
+#publish-confirmation:not(:modal) {
+  position: fixed;
+  inset-block: 1rem auto;
+  z-index: 3;
 }
-.operation-table td:last-child {
-  inline-size: 42%;
+.dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  border-block-end: 1px solid var(--line);
+  padding: 0.7rem 1rem;
+}
+.dialog-header h2 {
+  font-size: inherit;
+  margin: 0;
+}
+.dialog-content {
+  padding: 0.5rem 1rem 1rem;
+}
+.confirmation-caption {
+  max-block-size: 35vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.dialog-action {
+  color: var(--ink);
+  border: 1px solid var(--line);
+  padding: 0.2rem 0.5rem;
+  text-decoration: none;
+}
+.dialog-action:hover {
+  background: var(--hover);
+}
+#keyboard-shortcuts dl {
+  padding: 0 1rem;
+}
+#keyboard-shortcuts dl > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+  padding-block: 0.38rem;
+}
+#keyboard-shortcuts dd {
+  margin: 0;
+}
+.compact-page
+  :is(.calendar-fill-form, .system-settings, .clip-workspace, dialog)
+  button {
+  border-radius: 0;
+  border-color: var(--line);
+  background: var(--page);
+  min-block-size: 1.75rem;
+  padding: 0.2rem 0.5rem;
+}
+.compact-page
+  :is(.calendar-fill-form, .system-settings, .clip-workspace, dialog)
+  button:hover:not(:disabled) {
+  background: var(--hover);
+}
+.compact-page
+  :is(.calendar-fill-form, .clip-workspace, dialog)
+  button.primary-action {
+  background: var(--ink);
+  color: var(--page);
+}
+.compact-page
+  :is(.calendar-fill-form, .clip-workspace, dialog)
+  button.primary-action:hover:not(:disabled) {
+  background: var(--muted);
 }
 
-@media (max-width: 43rem) {
-  .media-grid,
-  .post-columns {
+.calendar-toolbar {
+  min-block-size: 3.1875rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  padding: 0.5rem 1rem;
+  border-block-end: 1px solid var(--line);
+}
+.calendar-toolbar nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.calendar-toolbar a,
+.calendar-unscheduled a,
+.calendar-grid a,
+.system-table a,
+.system-worker a {
+  color: inherit;
+  text-decoration: none;
+}
+.calendar-toolbar a:hover,
+.calendar-unscheduled a:hover .calendar-clip-name,
+.calendar-grid a:hover,
+.system-table a:hover,
+.system-worker a:hover {
+  text-decoration: underline;
+}
+.calendar-toolbar [aria-current] {
+  text-decoration: underline;
+  text-decoration-color: var(--edge);
+}
+.calendar-error {
+  margin: 0.5rem 1rem;
+}
+.calendar-workspace {
+  display: grid;
+  grid-template-columns: 12.5rem minmax(0, 1fr);
+  min-block-size: 40.375rem;
+}
+.calendar-workspace:has(.calendar-autofill) {
+  grid-template-columns: 12.5rem minmax(0, 1fr) 15.625rem;
+}
+.calendar-unscheduled,
+.calendar-autofill {
+  min-inline-size: 0;
+  padding: 0.75rem;
+}
+.calendar-unscheduled {
+  border-inline-end: 1px solid var(--line);
+  max-block-size: 40.375rem;
+  overflow: auto;
+}
+.calendar-autofill {
+  border-inline-start: 1px solid var(--line);
+}
+.calendar-unscheduled h2,
+.calendar-autofill summary,
+.system-section h2 {
+  font-size: inherit;
+  font-weight: 640;
+  margin-block-end: 0.5rem;
+}
+.calendar-autofill summary {
+  cursor: pointer;
+  list-style: none;
+}
+.calendar-autofill summary::after {
+  content: " ▸";
+  font-size: 0.75em;
+}
+.calendar-autofill details[open] > summary::after {
+  content: " ▾";
+}
+.calendar-unscheduled ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.calendar-unscheduled li {
+  border-block-end: 1px solid var(--line);
+}
+.calendar-unscheduled li + li {
+  margin-block-start: 0.7rem;
+}
+.calendar-unscheduled li a {
+  display: grid;
+  gap: 0.28rem;
+  padding-block: 0 0.72rem;
+}
+.calendar-clip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.calendar-clip-name,
+.calendar-unscheduled .queue-mono {
+  font-size: 0.75rem;
+}
+.calendar-approved {
+  color: var(--good);
+}
+.calendar-fill-form {
+  display: grid;
+  gap: 0.8rem;
+  align-content: start;
+}
+.calendar-autofill summary {
+  margin-block-end: 0.75rem;
+}
+.calendar-fill-form .field,
+#calendar-entry .field {
+  color: var(--muted);
+  gap: 0.4rem;
+}
+.calendar-fill-form :is(input:not([type="checkbox"]), select),
+#calendar-entry input[type="datetime-local"],
+.clip-workspace .field :is(input:not([type="range"]), select, textarea),
+.system-fields dd {
+  background: var(--page);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 0;
+  min-inline-size: 0;
+  inline-size: 100%;
+  min-block-size: 2.375rem;
+  font-family: var(--mono);
+  padding: 0.5rem;
+}
+.calendar-stagger {
+  position: relative;
+  display: block;
+}
+.calendar-fill-form .calendar-stagger input {
+  padding-inline-end: 3.15rem;
+}
+.calendar-stagger > span {
+  position: absolute;
+  inset-inline-end: 0.5rem;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.calendar-platforms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+  margin: 0;
+}
+.calendar-platforms legend {
+  padding: 0;
+  margin-block-end: 0.25rem;
+}
+.calendar-fill-form .calendar-platforms legend {
+  float: inline-start;
+  margin: 0 0.3rem 0 0;
+}
+.calendar-platforms label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+}
+.calendar-platforms input {
+  margin: 0;
+}
+.calendar-schedule {
+  padding: 0 0.5rem 1rem;
+  min-inline-size: 0;
+}
+.calendar-schedule:has(.calendar-month) {
+  padding-inline: 0.75rem;
+}
+.calendar-scroll {
+  overflow-x: auto;
+  padding: 0 0 0.125rem;
+}
+.calendar-grid {
+  table-layout: fixed;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  min-inline-size: 43rem;
+}
+.calendar-grid :is(th, td) {
+  font-weight: 400;
+}
+.calendar-grid thead th {
+  background: var(--page);
+  height: 2.875rem;
+  vertical-align: middle;
+  padding: 0;
+}
+.calendar-week thead th {
+  height: 2.9375rem;
+}
+.calendar-month thead th {
+  height: 2.75rem;
+}
+.calendar-grid [aria-current="date"] > time {
+  text-decoration: underline 1px var(--edge);
+  text-underline-offset: 0.2em;
+}
+.calendar-week th:first-child {
+  inline-size: 4rem;
+}
+.calendar-week tbody th {
+  font-size: 0.6875rem;
+  padding: 0;
+}
+.calendar-week td {
+  height: 1.5rem;
+  border-inline-start: 1px solid var(--line);
+  padding: 0 0.25rem 0.125rem;
+}
+.calendar-month td {
+  height: 7rem;
+  border: 1px solid var(--line);
+  padding: 0.5rem;
+}
+.month-day {
+  display: block;
+  font-size: 0.75rem;
+  margin-block-end: 0.5rem;
+}
+[data-outside-month] > .month-day {
+  color: var(--muted);
+}
+.week-entry,
+.month-clip {
+  display: block;
+  font-size: 0.6875rem;
+  background: var(--surface);
+  border-inline-start: 2px solid var(--good);
+  padding: 0.1rem 0.25rem;
+  margin-block-end: 0.125rem;
+}
+.week-entry {
+  font-size: 0.625rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.week-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.55rem;
+}
+.month-clip {
+  padding: 0.25rem;
+  margin-block-end: 0.35rem;
+}
+.month-clip > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.5rem;
+}
+.calendar-platform-entry {
+  white-space: nowrap;
+}
+.calendar-grid :is([data-state="failed"], [data-state="needs_check"]) {
+  border-inline-start-color: var(--warn);
+}
+.calendar-grid [data-state="cancelled"] {
+  border-inline-start-color: var(--line);
+}
+.calendar-grid [data-drop-active] {
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--focus);
+}
+.calendar-hint {
+  margin-block-start: 0.85rem;
+}
+.calendar-page .queue-shortcuts {
+  margin-block-start: 0;
+}
+
+.system-settings {
+  padding-inline: 1rem;
+}
+.system-section {
+  border-block-end: 1px solid var(--line);
+  padding-block: 1rem;
+}
+.system-section > p + *,
+.system-section > form + p {
+  margin-block-start: 0.5rem;
+}
+.system-section h2 {
+  margin-block-end: 0.4rem;
+}
+.system-table-wrap {
+  overflow-x: auto;
+}
+.system-table {
+  min-inline-size: 38rem;
+  table-layout: fixed;
+}
+#accounts .system-table {
+  min-inline-size: 62rem;
+}
+.system-table :is(th, td),
+.system-worker {
+  vertical-align: middle;
+  padding: 0.55rem 0.5rem 0.55rem 0;
+  block-size: 2.5rem;
+  font-weight: 400;
+}
+.system-table thead th {
+  background: var(--page);
+  block-size: 2.125rem;
+}
+.scope-list {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.compact-page .system-settings button.system-text-action {
+  border-color: transparent;
+  padding: 0;
+  min-block-size: 0;
+  text-align: start;
+}
+.compact-page .system-settings button.system-text-action:hover {
+  text-decoration: underline;
+}
+.system-warn {
+  margin-block-start: 0.5rem;
+  color: var(--warn);
+}
+.system-worker {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.5rem;
+  border-block-end: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  block-size: auto;
+  min-block-size: 2.5rem;
+}
+.system-render-progress {
+  display: block;
+  inline-size: 100%;
+  block-size: 0.35rem;
+  margin-block-start: 0.5rem;
+  accent-color: var(--focus);
+}
+.system-publish,
+.storage-actions {
+  margin-block-start: 0.5rem;
+}
+.system-storage-meter {
+  appearance: none;
+  display: block;
+  inline-size: 100%;
+  block-size: 0.5rem;
+}
+.system-storage-meter::-webkit-meter-bar {
+  background: var(--surface);
+  border: 0;
+  border-radius: 0;
+  block-size: 100%;
+}
+.system-storage-meter::-webkit-meter-optimum-value {
+  background: var(--ink);
+}
+.system-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem 1rem;
+  margin: 0.5rem 0 0;
+}
+.system-fields.system-defaults {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.system-fields dt {
+  color: var(--muted);
+  margin-block-end: 0.4rem;
+}
+.system-fields dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.storage-actions {
+  display: grid;
+  gap: 0.5rem;
+}
+.storage-actions button {
+  text-align: start;
+}
+
+@media (max-width: 70rem) {
+  .calendar-workspace:has(.calendar-autofill) {
+    grid-template-columns: minmax(9.5rem, 15%) minmax(0, 1fr) 14rem;
+  }
+}
+@media (max-width: 54rem) {
+  .calendar-workspace,
+  .calendar-workspace:has(.calendar-autofill) {
+    display: flex;
+    flex-direction: column;
+    min-block-size: 0;
+  }
+  .calendar-schedule {
+    order: -1;
+  }
+  .calendar-unscheduled,
+  .calendar-autofill {
+    border-inline: 0;
+    border-block-start: 1px solid var(--line);
+  }
+  .calendar-unscheduled {
+    max-block-size: 12rem;
+  }
+  .calendar-toolbar a,
+  .calendar-autofill summary {
+    padding-block: 0.3rem;
+  }
+  .system-fields.system-defaults {
     grid-template-columns: 1fr;
   }
-  .post-actions {
-    border-block-start: 1px solid var(--line);
-    padding-block-start: 0.55rem;
+  .system-worker {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

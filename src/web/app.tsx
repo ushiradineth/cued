@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
-import { and, desc, eq, gte, isNotNull } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, isNotNull, lt } from "drizzle-orm";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { z } from "zod";
@@ -10,7 +10,7 @@ import htmx from "htmx.org/dist/htmx.min.js" with { type: "text" };
 import shaScript from "js-sha256/build/sha256.min.js" with { type: "text" };
 import type { Config } from "../config";
 import type { Db } from "../db/client";
-import { platforms, posts, workers } from "../db/schema";
+import { clips, platforms, posts, workers } from "../db/schema";
 import {
   clipSummary,
   currentRender,
@@ -34,6 +34,7 @@ import { serveFile, type MediaStore } from "../media/store";
 import { bodyChunk, hashValue, initUpload, Uploads } from "../media/uploads";
 import { creatorInfo } from "../platforms/tiktok";
 import { PlatformError } from "../platforms/types";
+import type { Platform } from "../platforms/types";
 import {
   actionSchema,
   clipId,
@@ -41,13 +42,17 @@ import {
   postAction,
   queueAction,
 } from "./actions";
+import { calendarPeriod, monthPath, weekPath } from "./calendar-model";
+import { Calendar, type AutoFill } from "./calendar";
 import {
   canRenderTreated,
   queueModel,
   queueState,
   queueUrl,
 } from "./queue-model";
-import { Calendar, ClipPage, ErrorPage, Queue, SystemPage } from "./views";
+import { queueCounts, systemJobs } from "./system-model";
+import { SystemPage } from "./system";
+import { ClipPage, ErrorPage, Queue, type ClipProps } from "./views";
 
 function equal(wanted: string, provided: string) {
   const digest = (value: string) => createHash("sha256").update(value).digest();
@@ -89,6 +94,13 @@ const formatIssue = (error: z.ZodError) =>
   error.issues
     .map((i) => `${i.path.join(".") || "Request"}: ${i.message}`)
     .join("; ");
+function formIssue(error: unknown) {
+  if (error instanceof z.ZodError)
+    return { text: formatIssue(error), status: 400 as const };
+  if (error instanceof Problem)
+    return { text: error.message, status: error.status };
+  throw error;
+}
 
 export function createApp(
   db: Db,
@@ -150,16 +162,36 @@ export function createApp(
     } else console.error(safeMessage(error));
     if (/^\/(api|worker|uploads)(\/|$)/.test(c.req.path))
       return c.json({ error: message }, status);
-    return c.html(<ErrorPage message={message} />, status);
+    return c.html(
+      <ErrorPage
+        message={message}
+        status={status}
+        system={c.req.path.startsWith("/oauth/") || c.req.path === "/ui/system"}
+      />,
+      status,
+    );
   });
+  app.notFound((c) =>
+    /^\/(api|worker|uploads|static)(\/|$)/.test(c.req.path)
+      ? c.text("404 Not Found", 404)
+      : c.html(
+          <ErrorPage
+            message="This dashboard page doesn’t exist."
+            status={404}
+          />,
+          404,
+        ),
+  );
 
   const latestWorker = () =>
     db.select().from(workers).orderBy(desc(workers.seenAt)).get() ?? null;
-  const system = () => {
-    const start = localToMillis(
+  const startOfDay = () =>
+    localToMillis(
       `${localDate(Date.now(), config.timeZone)}T00:00`,
       config.timeZone,
     );
+  const system = () => {
+    const start = startOfDay();
     return {
       accounts: platforms.map((platform) => {
         const account = vault.get(platform);
@@ -181,6 +213,7 @@ export function createApp(
           connected: !!account && !expired,
           expired,
           name: account?.name,
+          scopes: account?.scopes,
           expiresAt: account?.expiresAt,
           today,
         };
@@ -193,6 +226,16 @@ export function createApp(
       timeZone: config.timeZone,
     };
   };
+  const systemPage = () => ({
+    ...system(),
+    ...media.space(),
+    ...systemJobs(db, startOfDay()),
+    totals: queueCounts(db),
+    dailyCap: config.dailyCap,
+    originalDays: config.originalDays,
+    exportDays: config.exportDays,
+    publicOrigin: config.publicOrigin,
+  });
 
   const renderClip = (id: string) =>
     db.transaction((tx) => queueRender(tx, getClip(tx, id), Date.now()));
@@ -225,8 +268,10 @@ export function createApp(
       case "move":
         schedule.move(a.id, a.when);
         break;
-      case "auto":
-        return schedule.auto(a.date, a.time, a.platforms);
+      case "auto": {
+        const { count } = schedule.auto(a.date, a.time, a.platforms, a);
+        return { count };
+      }
       case "retry":
         schedule.retry(a.id, a.platform);
         break;
@@ -259,8 +304,49 @@ export function createApp(
     clip: clipSummary(db, getClip(db, id)),
     posts: postViews(db, id),
   });
-  const viewClip = async (id: string) => {
-    const data = clipData(id);
+  const operatorHealth = () => {
+    const counts = queueCounts(db);
+    return {
+      worker: latestWorker(),
+      free: media.freeBytes(),
+      rendering: counts.render.active,
+      publishing: counts.publish.active,
+    };
+  };
+  const viewClip = async (id: string): Promise<ClipProps> => {
+    const record = getClip(db, id);
+    const clip = clipSummary(db, record);
+    const render = currentRender(db, record);
+    const data = {
+      clip,
+      posts: postViews(db, id),
+      timeZone: config.timeZone,
+      health: operatorHealth(),
+      fps: record.fps,
+      frames: clip.hasOriginal
+        ? [0, 1, 2, 3, 4].filter((frame) => existsSync(media.thumb(id, frame)))
+        : [],
+      sourceAvailable: clip.hasOriginal && existsSync(media.original(id)),
+      exportAvailable:
+        clip.hasExport && existsSync(media.exportPath(id, clip.version)),
+      previous: db
+        .select({ id: clips.id })
+        .from(clips)
+        .where(lt(clips.id, id))
+        .orderBy(desc(clips.id))
+        .limit(1)
+        .get()?.id,
+      next: db
+        .select({ id: clips.id })
+        .from(clips)
+        .where(gt(clips.id, id))
+        .orderBy(asc(clips.id))
+        .limit(1)
+        .get()?.id,
+      render: render
+        ? { encoder: render.encoder, size: render.size }
+        : undefined,
+    };
     const account = vault.get("tiktok");
     const target = data.posts.find((p) => p.platform === "tiktok");
     if (
@@ -287,10 +373,20 @@ export function createApp(
       week,
       previous: plusDays(week, -7),
       next: plusDays(week, 7),
-      days: schedule.calendar(week),
+      days: schedule.calendar(week).map(({ date, items }) => ({
+        date,
+        items: items.map(({ date: _, movable: __, ...item }) => item),
+      })),
       timeZone: config.timeZone,
     };
   };
+  const calendarPage = (period: ReturnType<typeof calendarPeriod>) => ({
+    period,
+    days: schedule.calendar(period.start, period.count),
+    clips: schedule.unscheduled(),
+    timeZone: config.timeZone,
+    health: operatorHealth(),
+  });
 
   app.get("/", (c) => {
     const state = queueState(new URL(c.req.url).searchParams);
@@ -312,17 +408,18 @@ export function createApp(
     );
   });
   app.get("/clips/:id", async (c) =>
+    c.html(<ClipPage {...await viewClip(clipId.parse(c.req.param("id")))} />),
+  );
+  app.get("/calendar", (c) =>
     c.html(
-      <ClipPage
-        {...await viewClip(clipId.parse(c.req.param("id")))}
-        timeZone={config.timeZone}
+      <Calendar
+        {...calendarPage(
+          calendarPeriod(new URL(c.req.url).searchParams, config.timeZone),
+        )}
       />,
     ),
   );
-  app.get("/calendar", (c) =>
-    c.html(<Calendar {...calendar(c.req.query("week"))} />),
-  );
-  app.get("/system", (c) => c.html(<SystemPage {...system()} />));
+  app.get("/system", (c) => c.html(<SystemPage {...systemPage()} />));
   app.get("/static/app.css", (c) =>
     c.body(css, 200, { "Content-Type": "text/css; charset=utf-8" }),
   );
@@ -358,40 +455,148 @@ export function createApp(
   });
   app.post("/ui/clips/:id", async (c) => {
     const id = clipId.parse(c.req.param("id"));
-    action(queueAction(await parseForm(c), id));
+    const form = await parseForm(c);
+    try {
+      action(queueAction(form, id));
+    } catch (issue) {
+      const failure = formIssue(issue);
+      if (failure.status === 404) throw issue;
+      return c.html(
+        <ClipPage {...await viewClip(id)} error={failure.text} />,
+        failure.status,
+      );
+    }
     return c.redirect(`/clips/${id}`, 303);
   });
   app.post("/ui/clips/:id/posts/:platform", async (c) => {
     const id = clipId.parse(c.req.param("id"));
     const platform = platformId.parse(c.req.param("platform"));
-    action(postAction(await parseForm(c), id, platform));
+    const form = await parseForm(c);
+    try {
+      if (form.get("action") === "publish_preview") {
+        const data = await viewClip(id);
+        const post = data.posts.find((post) => post.platform === platform);
+        if (
+          !post ||
+          !["draft", "cancelled"].includes(post.status) ||
+          !data.clip.approved ||
+          !data.clip.hasExport
+        ) {
+          return c.html(
+            <ClipPage
+              {...data}
+              platform={platform}
+              error="An approved export and an editable draft are needed to publish."
+            />,
+            409,
+          );
+        }
+        const accountName = vault.get(platform)?.name;
+        return c.html(
+          <ClipPage
+            {...data}
+            platform={platform}
+            confirmation={{
+              post,
+              accountName,
+              paused: getSetting(db, "paused") === "on",
+            }}
+          />,
+        );
+      }
+      action(postAction(form, id, platform));
+    } catch (issue) {
+      const failure = formIssue(issue);
+      if (failure.status === 404) throw issue;
+      return c.html(
+        <ClipPage
+          {...await viewClip(id)}
+          platform={platform}
+          error={failure.text}
+        />,
+        failure.status,
+      );
+    }
     return c.redirect(`/clips/${id}#${platform}`, 303);
   });
   app.post("/ui/calendar", async (c) => {
     const form = await parseForm(c);
     const mode = form.get("action");
     const when = form.get("when") ?? "";
-    const date = form.get("date") ?? when.slice(0, 10);
-    action({
-      action: mode,
-      when,
-      id: form.get("id"),
-      date,
-      time: form.get("time"),
-      platforms: form.getAll("platform"),
-    });
-    return c.redirect(`/calendar?week=${weekOf(date, config.timeZone)}`, 303);
+    const period = calendarPeriod(form, config.timeZone);
+    const redirect = (date: string) =>
+      c.redirect(
+        period.mode === "month"
+          ? monthPath(date)
+          : weekPath(weekOf(date, config.timeZone)),
+        303,
+      );
+    if (mode === "auto" || mode === "auto_preview") {
+      const values: AutoFill = {
+        date: form.get("date") ?? "",
+        time: form.get("time") ?? "",
+        platforms: form.getAll("platform"),
+        every: form.get("every") ?? "day",
+        stagger: form.get("stagger") ?? "0",
+      };
+      try {
+        const parsed = actionSchema.parse({
+          ...values,
+          action: "auto",
+          stagger: Number(values.stagger),
+        });
+        if (parsed.action !== "auto")
+          throw new Error("Expected Auto-fill action.");
+        const result = schedule.auto(
+          parsed.date,
+          parsed.time,
+          parsed.platforms,
+          { ...parsed, preview: mode === "auto_preview" },
+        );
+        if (mode === "auto") return redirect(values.date);
+        return c.html(
+          <Calendar {...calendarPage(period)} auto={{ ...values, result }} />,
+        );
+      } catch (issue) {
+        const failure = formIssue(issue);
+        return c.html(
+          <Calendar
+            {...calendarPage(period)}
+            auto={{ ...values, error: failure.text }}
+            error={period.mode === "month" ? failure.text : undefined}
+          />,
+          failure.status,
+        );
+      }
+    }
+    try {
+      if (mode === "schedule")
+        action({
+          action: mode,
+          when,
+          ids: [form.get("id")],
+          platforms: form.getAll("platform"),
+        });
+      else
+        action({
+          action: mode === "move" ? mode : null,
+          when,
+          id: form.get("id"),
+        });
+      return redirect(when.slice(0, 10));
+    } catch (issue) {
+      const failure = formIssue(issue);
+      return c.html(
+        <Calendar {...calendarPage(period)} error={failure.text} />,
+        failure.status,
+      );
+    }
   });
   app.post("/ui/system", async (c) => {
     const mode = (await parseForm(c)).get("action");
     if (mode === "purge" || mode === "purge_preview") {
       const result = purge(db, media, config, mode === "purge_preview");
-      return c.html(
-        <SystemPage
-          {...system()}
-          message={`${result.dryRun ? "Eligible" : "Deleted"}: ${result.originals.length} original(s), ${result.exports.length} export(s).`}
-        />,
-      );
+      return c.html(<SystemPage {...systemPage()} cleanup={result} />);
     }
     action({ action: mode });
     return c.redirect("/system", 303);

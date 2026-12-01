@@ -1,6 +1,7 @@
 /** @jsxImportSource hono/jsx */
 import { raw } from "hono/html";
 import type { Child } from "hono/jsx";
+import type { postViews } from "../domain/posts";
 import type { creatorInfo } from "../platforms/tiktok";
 import type { Options, Platform } from "../platforms/types";
 import {
@@ -12,16 +13,7 @@ import {
   type queueModel,
 } from "./queue-model";
 
-type PostSummary = ClipSummary["posts"][number];
-
-export type PostView = PostSummary & {
-  title: string;
-  caption: string;
-  options: Options;
-  attempts: number;
-  note?: string | null;
-  logs?: { at: number; message: string }[];
-};
+type PostView = ReturnType<typeof postViews>[number];
 
 export type CreatorInfo = Awaited<ReturnType<typeof creatorInfo>>;
 
@@ -31,70 +23,49 @@ export type ClipProps = {
   timeZone: string;
   creator?: CreatorInfo | undefined;
   message?: string | undefined;
-};
-export type CalendarProps = {
-  week: string;
-  previous: string;
-  next: string;
-  timeZone: string;
-  days: {
-    date: string;
-    items: {
-      id: string;
-      clipId: string;
-      name: string;
-      platform: Platform;
-      status: string;
-      localTime: string;
-    }[];
-  }[];
-  message?: string | undefined;
-};
-export type SystemProps = {
-  accounts: {
-    platform: Platform;
-    configured: boolean;
-    connected: boolean;
-    expired: boolean;
-    name?: string;
-    expiresAt?: number | null;
-    today: number;
-  }[];
-  worker: { name: string; seenAt: number } | null;
-  free: number;
-  paused: boolean;
-  publicLinks: boolean;
-  publicConfigured: boolean;
-  timeZone: string;
-  message?: string | undefined;
+  error?: string | undefined;
+  platform?: Platform | undefined;
+  confirmation?:
+    | { post: PostView; accountName?: string | undefined; paused: boolean }
+    | undefined;
+  health: Parameters<typeof OperatorStatus>[0];
+  fps: number;
+  frames: number[];
+  sourceAvailable: boolean;
+  exportAvailable: boolean;
+  previous?: string | undefined;
+  next?: string | undefined;
+  render?: { encoder: string | null; size: number | null } | undefined;
 };
 
-const platformNames = {
+export const platformNames = {
   youtube: "YouTube",
   tiktok: "TikTok",
   instagram: "Instagram",
 } satisfies Record<Platform, string>;
-const platforms: Platform[] = ["youtube", "tiktok", "instagram"];
+export const platforms: Platform[] = ["youtube", "tiktok", "instagram"];
 const pages = [
   { name: "Queue", href: "/" },
   { name: "Calendar", href: "/calendar" },
   { name: "System", href: "/system" },
 ] as const;
 
-function Layout({
+export function Layout({
   page,
   status,
   children,
 }: {
-  page?: (typeof pages)[number]["name"];
+  page?: (typeof pages)[number]["name"] | "Clip";
   status?: Child;
   children: Child;
 }) {
-  const queue = page === "Queue";
   return (
     <>
       {raw("<!doctype html>")}
-      <html lang="en" class={queue ? "queue-page" : undefined}>
+      <html
+        lang="en"
+        class={`compact-page ${page?.toLowerCase() ?? "error"}-page`}
+      >
         <head>
           <meta charset="utf-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -104,7 +75,11 @@ function Layout({
               '{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false}'
             }
           />
-          <title>shuclips</title>
+          <title>
+            {page === "Queue"
+              ? "shuclips"
+              : `${page ?? "Request failed"} · shuclips`}
+          </title>
           <link rel="stylesheet" href="/static/app.css" />
           <script src="/static/htmx.js" defer></script>
           <script src="/static/sha256.js" defer></script>
@@ -116,12 +91,18 @@ function Layout({
           </a>
           <header class="site-header">
             <nav aria-label="Main">
-              {queue && <span class="queue-site-name">shuclips</span>}
+              <span>shuclips</span>
               {pages.map(({ name, href }) => (
                 <a
                   key={href}
                   href={href}
-                  aria-current={page === name ? "page" : undefined}
+                  aria-current={
+                    page === name
+                      ? "page"
+                      : page === "Clip" && name === "Queue"
+                        ? "location"
+                        : undefined
+                  }
                 >
                   {name}
                 </a>
@@ -132,13 +113,14 @@ function Layout({
           <main id="main" tabindex={-1} hx-history="false">
             {children}
           </main>
+          <ShortcutDialog />
         </body>
       </html>
     </>
   );
 }
 
-function Notice({ message }: { message?: string | undefined }) {
+export function Notice({ message }: { message?: string | undefined }) {
   return message ? (
     <p class="notice" role="status">
       {message}
@@ -146,13 +128,15 @@ function Notice({ message }: { message?: string | undefined }) {
   ) : null;
 }
 
-function Action({
+export function Action({
   value,
   children,
   skipValidation,
   confirm,
   disabled,
   label,
+  primary,
+  form,
 }: {
   value: string;
   children: Child;
@@ -160,6 +144,8 @@ function Action({
   confirm?: boolean;
   disabled?: boolean | undefined;
   label?: string;
+  primary?: boolean;
+  form?: string;
 }) {
   return (
     <button
@@ -170,13 +156,15 @@ function Action({
       data-confirm-publish={confirm ? "" : undefined}
       disabled={disabled}
       aria-label={label}
+      class={primary ? "primary-action" : undefined}
+      form={form}
     >
       {children}
     </button>
   );
 }
 
-const clipPath = (id: string) => `/clips/${encodeURIComponent(id)}`;
+export const clipPath = (id: string) => `/clips/${encodeURIComponent(id)}`;
 const uiClipPath = (id: string) => `/ui${clipPath(id)}`;
 const words = (value: string) => value.replaceAll("_", " ");
 const clock = (seconds: number) => {
@@ -198,6 +186,104 @@ const local = (at: number, timeZone: string) => {
   return `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}`;
 };
 const numeric = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
+export const gib = (bytes: number) => numeric.format(bytes / 2 ** 30);
+
+export const workerAge = (worker: { seenAt: number }) =>
+  Math.max(0, Math.floor((Date.now() - worker.seenAt) / 60_000));
+
+export function OperatorStatus({
+  worker,
+  free,
+  rendering,
+  publishing,
+}: {
+  worker: { name: string; seenAt: number } | null;
+  free: number;
+  rendering: number;
+  publishing: number;
+}) {
+  const seen = worker ? workerAge(worker) : undefined;
+  return (
+    <p class="queue-system queue-mono">
+      <span>
+        {worker && seen !== undefined
+          ? `worker: ${seen < 3 ? "online" : "offline"} (${worker.name}) · ${seen}m ago`
+          : "worker: not seen"}
+      </span>{" "}
+      <span>disk {gib(free)} GiB free</span>{" "}
+      <span>
+        queue {rendering} rendering · {publishing} publishing
+      </span>
+    </p>
+  );
+}
+
+const queueShortcuts = [
+  ["j/k", "move"],
+  ["enter", "open"],
+  ["x", "select"],
+  ["a", "approve"],
+  ["r", "render"],
+  ["s", "schedule"],
+  ["/", "filter"],
+] as const;
+const globalShortcuts = [
+  ["g q", "queue"],
+  ["g c", "calendar"],
+  ["g s", "system"],
+  ["?", "shortcuts"],
+] as const;
+
+export function ShortcutFooter() {
+  return (
+    <footer
+      class="queue-shortcuts queue-mono muted"
+      data-shortcut-footer=""
+      hidden
+    >
+      {[...queueShortcuts, ...globalShortcuts].map(([key, label]) => (
+        <span key={key}>
+          <kbd>{key}</kbd> {label}
+        </span>
+      ))}
+    </footer>
+  );
+}
+
+const clipShortcuts = [
+  ["[ / ]", "Previous / next clip"],
+  [", / .", "Step video frame"],
+] as const;
+
+function ShortcutDialog() {
+  return (
+    <dialog id="keyboard-shortcuts" aria-labelledby="shortcut-title">
+      <header class="dialog-header">
+        <h2 id="shortcut-title">Keyboard shortcuts</h2>
+        <form method="dialog">
+          <button type="submit" class="queue-mono" aria-label="Close shortcuts">
+            ? close
+          </button>
+        </form>
+      </header>
+      <dl>
+        {[
+          ...queueShortcuts,
+          ...globalShortcuts.filter(([key]) => key !== "?"),
+          ...clipShortcuts,
+          ["?", "Shortcut sheet"] as const,
+        ].map(([key, label]) => (
+          <div key={key}>
+            <dt>
+              <kbd>{key}</kbd>
+            </dt>
+            <dd>{label}</dd>
+          </div>
+        ))}
+      </dl>
+    </dialog>
+  );
+}
 
 function Status({ value, children }: { value: string; children?: Child }) {
   return (
@@ -428,7 +514,7 @@ export function Queue({
   model: ReturnType<typeof queueModel>;
   timeZone: string;
   previews: Set<string>;
-  worker: SystemProps["worker"];
+  worker: Parameters<typeof OperatorStatus>[0]["worker"];
   free: number;
 }) {
   const { clips, state, counts } = model;
@@ -444,24 +530,18 @@ export function Queue({
     minute: "2-digit",
     hourCycle: "h23",
   });
-  const seen = worker
-    ? Math.max(0, Math.floor((Date.now() - worker.seenAt) / 60_000))
-    : undefined;
-  const status = (
-    <p class="queue-system queue-mono">
-      <span>
-        {worker
-          ? `worker: ${seen !== undefined && seen < 3 ? "online" : "offline"} (${worker.name}) · ${seen}m ago`
-          : "worker: not seen"}
-      </span>{" "}
-      <span>disk {numeric.format(free / 2 ** 30)} GiB free</span>{" "}
-      <span>
-        queue {model.rendering} rendering · {model.publishing} publishing
-      </span>
-    </p>
-  );
   return (
-    <Layout page="Queue" status={status}>
+    <Layout
+      page="Queue"
+      status={
+        <OperatorStatus
+          worker={worker}
+          free={free}
+          rendering={model.rendering}
+          publishing={model.publishing}
+        />
+      }
+    >
       <h1 class="sr-only">Queue</h1>
       <section
         id="queue-results"
@@ -651,33 +731,7 @@ export function Queue({
           </p>
         )}
       </section>
-      <footer
-        class="queue-shortcuts queue-mono muted"
-        data-queue-shortcuts=""
-        hidden
-      >
-        <span>
-          <kbd>j</kbd>/<kbd>k</kbd> move
-        </span>{" "}
-        <span>
-          <kbd>enter</kbd> open
-        </span>{" "}
-        <span>
-          <kbd>x</kbd> select
-        </span>{" "}
-        <span>
-          <kbd>a</kbd> approve
-        </span>{" "}
-        <span>
-          <kbd>r</kbd> render
-        </span>{" "}
-        <span>
-          <kbd>s</kbd> schedule
-        </span>{" "}
-        <span>
-          <kbd>/</kbd> filter
-        </span>
-      </footer>
+      <ShortcutFooter />
     </Layout>
   );
 }
@@ -713,6 +767,36 @@ const privacyNames: Record<string, string> = {
   FOLLOWER_OF_CREATOR: "Followers",
   SELF_ONLY: "Only me",
 };
+const captionLimit = {
+  youtube: 5000,
+  tiktok: 2200,
+  instagram: 2200,
+} satisfies Record<Platform, number>;
+const postIsEditable = (post: PostView) =>
+  post.status === "draft" || post.status === "cancelled";
+
+function FieldLength({
+  id,
+  value,
+  limit,
+  utf16 = false,
+}: {
+  id: string;
+  value: string;
+  limit: number;
+  utf16?: boolean;
+}) {
+  return (
+    <span
+      class="field-length queue-mono"
+      data-count-for={id}
+      data-limit={limit}
+      data-utf16={utf16 ? "" : undefined}
+    >
+      {utf16 ? value.length : [...value].length}/{limit}
+    </span>
+  );
+}
 
 function PostDraft({
   post,
@@ -733,6 +817,8 @@ function PostDraft({
       ? ["private", "unlisted", "public"]
       : (creator?.privacy ?? ["SELF_ONLY"]);
   const picked = options.privacy ?? (platform === "youtube" ? "private" : "");
+  const titleId = `${platform}-title`;
+  const captionId = `${platform}-caption`;
   return (
     <form
       class="stack draft-form"
@@ -740,18 +826,38 @@ function PostDraft({
       action={action}
       data-post-draft={platform}
     >
+      {platform !== "instagram" && (
+        <label class="field">
+          <span>
+            {platform === "youtube" ? (
+              <>
+                Title ·{" "}
+                <FieldLength id={titleId} value={post.title} limit={100} />
+              </>
+            ) : (
+              "Fallback title (if caption is empty)"
+            )}
+          </span>
+          <input
+            id={titleId}
+            type="text"
+            name="title"
+            value={post.title}
+            maxlength={platform === "youtube" ? 100 : undefined}
+          />
+        </label>
+      )}
       <label class="field">
-        Title{" "}
-        <input
-          type="text"
-          name="title"
-          value={post.title}
-          maxlength={platform === "youtube" ? 100 : undefined}
-        />
-      </label>
-      <label class="field">
-        Caption{" "}
-        <textarea name="caption" rows={3}>
+        <span>
+          {platform === "youtube" ? "Description" : "Caption"} ·{" "}
+          <FieldLength
+            id={captionId}
+            value={post.caption}
+            limit={captionLimit[platform]}
+            utf16={platform === "tiktok"}
+          />
+        </span>
+        <textarea id={captionId} name="caption" rows={2}>
           {post.caption}
         </textarea>
       </label>
@@ -769,8 +875,8 @@ function PostDraft({
         )
       )}
       {platform === "youtube" && (
-        <div class="toolbar">
-          <label>
+        <>
+          <label class="field">
             Visibility{" "}
             <select name="privacy">
               {privacy.map((value) => (
@@ -785,7 +891,7 @@ function PostDraft({
             label="Made for kids"
             checked={options.madeForKids}
           />
-        </div>
+        </>
       )}
       {platform === "tiktok" && (
         <>
@@ -805,8 +911,8 @@ function PostDraft({
                   duration limit.
                 </p>
               )}
-            <label>
-              Visibility{" "}
+            <label class="field">
+              Who can view{" "}
               <select name="privacy">
                 <option value="" selected={!privacy.includes(picked)}>
                   Choose visibility
@@ -866,49 +972,87 @@ function PostPanel({
   timeZone,
   creator,
   canCopy,
+  issue,
 }: {
   post: PostView;
   clip: ClipSummary;
   timeZone: string;
   creator: CreatorInfo | undefined;
   canCopy: boolean;
+  issue?: string | undefined;
 }) {
   const action = `${uiClipPath(clip.id)}/posts/${post.platform}`;
+  const scheduleId = `${post.platform}-schedule`;
   const when =
     post.scheduledAt == null ? undefined : local(post.scheduledAt, timeZone);
-  const editable = ["draft", "cancelled"].includes(post.status);
+  const editable = postIsEditable(post);
   const manual = ["manual", "needs_check"].includes(post.status);
   const canDispatch = clip.approved && clip.hasExport && editable;
   return (
     <section
       id={post.platform}
       class="post-section"
+      data-platform-panel=""
       aria-labelledby={`${post.platform}-heading`}
     >
-      <div class="section-bar post-heading">
-        <h3 id={`${post.platform}-heading`}>{platformNames[post.platform]}</h3>
-        <p>
-          <Status value={post.status} /> · {post.attempts}{" "}
-          {post.attempts === 1 ? "attempt" : "attempts"}
-          {when && (
-            <>
-              {" "}
-              ·{" "}
-              <time datetime={new Date(post.scheduledAt ?? 0).toISOString()}>
-                {when.replace("T", " ")} {timeZone}
-              </time>
-            </>
-          )}
-        </p>
-      </div>
-      {post.error && <p class="form-error">{post.error}</p>}
-      {post.note && <p>{post.note}</p>}
-      {post.url && (
-        <p>
-          <ExternalLink url={post.url} />
+      <h3 id={`${post.platform}-heading`} class="sr-only">
+        {platformNames[post.platform]}
+      </h3>
+      <p
+        class="muted post-state"
+        aria-label={`${platformNames[post.platform]} status`}
+      >
+        <Status value={post.status} />
+        {post.publishedAt != null ? (
+          <>
+            {" "}
+            ·{" "}
+            <time datetime={new Date(post.publishedAt).toISOString()}>
+              {local(post.publishedAt, timeZone).replace("T", " ")}
+            </time>
+          </>
+        ) : when && !editable ? (
+          <>
+            {" "}
+            ·{" "}
+            <time datetime={new Date(post.scheduledAt ?? 0).toISOString()}>
+              {when.replace("T", " ")} {timeZone}
+            </time>
+          </>
+        ) : editable ? (
+          " · not queued"
+        ) : (
+          ""
+        )}
+        {post.url && (
+          <>
+            {" "}
+            · <ExternalLink url={post.url} />
+          </>
+        )}
+      </p>
+      {issue && (
+        <p class="clip-issue form-error" role="alert">
+          {issue}
         </p>
       )}
-      <div class="post-columns">
+      {post.error && <p class="form-error">{post.error}</p>}
+      {post.note && <p>{post.note}</p>}
+      {editable && (
+        <form id={scheduleId} method="post" action={action}>
+          <label class="field">
+            Scheduled time · {timeZone}
+            <input
+              type="datetime-local"
+              name="when"
+              value={when}
+              required
+              disabled={!canDispatch}
+            />
+          </label>
+        </form>
+      )}
+      <div class="post-content">
         {editable ? (
           <PostDraft
             post={post}
@@ -919,10 +1063,16 @@ function PostPanel({
           />
         ) : (
           <div class="stack">
-            {post.title && <strong>{post.title}</strong>}
+            {post.title && (
+              <label class="field">
+                Saved title <input value={post.title} readonly />
+              </label>
+            )}
             <label class="field">
-              Saved caption{" "}
-              <textarea rows={3} readonly>
+              {post.platform === "youtube"
+                ? "Saved description"
+                : "Saved caption"}{" "}
+              <textarea rows={2} readonly>
                 {post.caption}
               </textarea>
             </label>
@@ -930,6 +1080,12 @@ function PostPanel({
               <span hidden id="saved-youtube-caption">
                 {post.caption}
               </span>
+            )}
+            {post.options.privacy && (
+              <p class="muted">
+                Visibility ·{" "}
+                {privacyNames[post.options.privacy] ?? post.options.privacy}
+              </p>
             )}
           </div>
         )}
@@ -942,26 +1098,17 @@ function PostPanel({
                   : "An approved export is needed to schedule or publish."}
               </p>
               <form class="toolbar" method="post" action={action}>
-                <label class="field">
-                  Schedule ({timeZone}){" "}
-                  <input
-                    type="datetime-local"
-                    name="when"
-                    value={when}
-                    required
-                    disabled={!canDispatch}
-                  />
-                </label>
-                <Action value="schedule" disabled={!canDispatch}>
+                <Action
+                  form={scheduleId}
+                  value="schedule"
+                  primary
+                  disabled={!canDispatch}
+                >
                   Schedule
                 </Action>
-              </form>
-              <form method="post" action={action} data-publish-form="">
-                <Action value="publish" confirm disabled={!canDispatch}>
+                <Action value="publish_preview" disabled={!canDispatch}>
                   Publish now
                 </Action>
-              </form>
-              <form method="post" action={action}>
                 <Action value="manual" disabled={!canDispatch}>
                   Mark for manual posting
                 </Action>
@@ -995,24 +1142,322 @@ function PostPanel({
               </form>
             </>
           )}
-          {Boolean(post.logs?.length) && (
-            <details>
-              <summary>Attempt log</summary>
-              <ul class="logs">
-                {post.logs?.map(({ at, message }, i) => (
-                  <li key={`${at}-${i}`}>
-                    <time datetime={new Date(at).toISOString()}>
-                      {local(at, timeZone).replace("T", " ")}
-                    </time>{" "}
-                    {message}
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
         </div>
       </div>
+      <section
+        class="clip-section post-attempts"
+        aria-label={`${platformNames[post.platform]} attempt log`}
+      >
+        <h3>Attempt log</h3>
+        {post.logs.length ? (
+          <ul class="queue-mono logs">
+            {post.logs.map(({ at, message }, i) => (
+              <li key={`${at}-${i}`}>
+                <time datetime={new Date(at).toISOString()}>
+                  {local(at, timeZone).replace("T", " ")}
+                </time>
+                <span>{message}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p class="muted">No attempts yet.</p>
+        )}
+      </section>
     </section>
+  );
+}
+
+function ClipMedia({
+  clip,
+  frames,
+  sourceAvailable,
+  exportAvailable,
+  render,
+}: Pick<
+  ClipProps,
+  "clip" | "frames" | "sourceAvailable" | "exportAvailable" | "render"
+>) {
+  const path = clipPath(clip.id);
+  const posterFrame = frames.includes(2) ? 2 : frames[0];
+  const poster =
+    posterFrame === undefined ? undefined : `${path}/thumb/${posterFrame}`;
+  const canTreat = clip.hasOriginal && clip.status !== "rejected";
+  const canReject =
+    clip.status !== "rejected" &&
+    clip.posts.every((post) =>
+      ["draft", "cancelled", "published"].includes(post.status),
+    );
+  return (
+    <div
+      class="clip-media"
+      data-clip-media=""
+      data-width={clip.width}
+      data-height={clip.height}
+    >
+      <section class="clip-players" aria-label="Video preview">
+        <div class="clip-source">
+          <p class="muted">
+            Source · {clip.width}×{clip.height}
+          </p>
+          <div
+            class="clip-source-picture"
+            style={`--source-ratio:${clip.width / clip.height}`}
+          >
+            {sourceAvailable ? (
+              <>
+                <video
+                  controls
+                  playsinline
+                  preload="metadata"
+                  src={`${path}/media/original`}
+                  poster={poster}
+                  aria-label="Original video"
+                  data-source-video=""
+                ></video>
+                <span class="crop-window" aria-hidden="true" hidden></span>
+              </>
+            ) : (
+              <span class="clip-media-empty queue-mono">
+                Original unavailable
+              </span>
+            )}
+          </div>
+        </div>
+        <div class="clip-vertical">
+          <p class="muted">
+            Vertical ·{" "}
+            <span data-vertical-label="">
+              {exportAvailable
+                ? `rendered v${clip.version}`
+                : poster
+                  ? "frame preview"
+                  : "export"}
+            </span>
+          </p>
+          <div class="clip-vertical-picture">
+            {exportAvailable && (
+              <video
+                controls
+                playsinline
+                preload="metadata"
+                src={`${path}/media/export`}
+                aria-label="Vertical export"
+                data-export-video=""
+                data-version={clip.version}
+              ></video>
+            )}
+            {poster && (
+              <div
+                class="vertical-preview"
+                data-vertical-preview=""
+                data-preset={clip.preset}
+                style={`--crop-position:${clip.cropX * 100}%`}
+                hidden={exportAvailable}
+              >
+                <img src={poster} alt="" data-preview-background="" />
+                <img
+                  src={poster}
+                  alt="Vertical framing preview from the source"
+                  data-preview-image=""
+                />
+              </div>
+            )}
+            {!exportAvailable && !poster && (
+              <span class="clip-media-empty queue-mono">
+                {clip.hasExport ? "Export unavailable" : "No export yet"}
+              </span>
+            )}
+          </div>
+          {exportAvailable && (
+            <a
+              class="clip-download"
+              href={`${path}/media/export?download=1`}
+              download
+            >
+              Download export
+            </a>
+          )}
+        </div>
+      </section>
+      <section class="clip-section" aria-labelledby="treatment-heading">
+        <h2 id="treatment-heading">Treatment</h2>
+        <form
+          class="stack treatment-tools"
+          method="post"
+          action={uiClipPath(clip.id)}
+          data-treatment=""
+          data-preset={clip.preset}
+          data-crop={clip.cropX}
+        >
+          <fieldset class="clip-presets toolbar" disabled={!canTreat}>
+            <legend class="sr-only">Preset</legend>
+            <label>
+              <input
+                name="preset"
+                type="radio"
+                value="crop"
+                checked={clip.preset === "crop"}
+              />{" "}
+              Crop
+            </label>
+            <label>
+              <input
+                name="preset"
+                type="radio"
+                value="blur_fit"
+                checked={clip.preset === "blur_fit"}
+              />{" "}
+              Blur fit
+            </label>
+          </fieldset>
+          <label class="field">
+            Crop position
+            <span class="clip-crop-range queue-mono">
+              <span aria-hidden="true">0.00</span>
+              <input
+                type="range"
+                name="cropX"
+                min={0}
+                max={1}
+                step={0.01}
+                value={clip.cropX}
+                disabled={!canTreat}
+              />
+              <span aria-hidden="true">1.00</span>
+              <output data-crop-value="">{clip.cropX.toFixed(2)}</output>
+            </span>
+          </label>
+          {!!frames.length && (
+            <div class="filmstrip" aria-label="Source frames">
+              {frames.map((frame) => {
+                const second = (clip.duration * (frame + 1)) / 6;
+                return (
+                  <button
+                    type="button"
+                    class="frame"
+                    key={frame}
+                    data-frame={second}
+                    data-poster={`${path}/thumb/${frame}`}
+                    aria-label={`Preview source at ${clock(second)}`}
+                  >
+                    <img src={`${path}/thumb/${frame}`} alt="" />
+                    <span class="crop-window" aria-hidden="true" hidden></span>
+                    <span class="frame-time queue-mono" aria-hidden="true">
+                      {clock(second)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <p class="muted">
+            v{clip.version} · <Status value={clip.renderStatus} /> ·{" "}
+            {clip.approved ? "Approved" : "Not approved"}
+            <span data-unsaved-treatment="" hidden>
+              {" "}
+              · unsaved treatment
+            </span>
+          </p>
+          <div class="toolbar">
+            <Action value="treat" primary disabled={!canTreat}>
+              Save treatment
+            </Action>
+            <button type="reset" disabled={!canTreat}>
+              Revert
+            </button>
+            {canQueueRender(clip) && (
+              <Action value="render">Render saved treatment</Action>
+            )}
+            <Action value="approve" disabled={!clip.hasExport || clip.approved}>
+              Approve
+            </Action>
+            <Action value="reject" disabled={!canReject}>
+              Reject
+            </Action>
+          </div>
+        </form>
+      </section>
+      <section class="clip-section" aria-labelledby="render-heading">
+        <h2 id="render-heading">Render info</h2>
+        <p class="queue-mono">
+          <Status value={clip.renderStatus} />
+          {render?.encoder && ` · ${render.encoder}`}
+          {render?.size != null &&
+            ` · ${numeric.format(render.size / 2 ** 20)} MiB`}
+        </p>
+        {clip.renderStatus === "rendering" && (
+          <progress
+            class="queue-render-progress"
+            aria-label="Rendering; percent not reported"
+          />
+        )}
+        {clip.renderError && (
+          <details class="clip-render-log" open>
+            <summary>Render error</summary>
+            <p class="form-error queue-mono">{clip.renderError}</p>
+          </details>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function PublishConfirmation({
+  clip,
+  post,
+  accountName,
+  paused,
+}: NonNullable<ClipProps["confirmation"]> & { clip: ClipSummary }) {
+  const platform = platformNames[post.platform];
+  const caption =
+    post.caption || (post.platform === "tiktok" ? post.title : "");
+  const privacy = post.options.privacy;
+  return (
+    <dialog
+      id="publish-confirmation"
+      aria-labelledby="publish-title"
+      open
+      data-publish-confirmation=""
+    >
+      <header class="dialog-header">
+        <h2 id="publish-title">
+          Publish {clip.id.slice(0, 8)} to {platform} now?
+        </h2>
+      </header>
+      <div class="dialog-content stack">
+        {post.platform === "youtube" && post.title && <p>{post.title}</p>}
+        <p class="confirmation-caption">{caption || "No caption"}</p>
+        <p class="queue-mono muted">
+          {platform}
+          {accountName && ` · ${accountName}`}
+          {privacy && ` · ${privacyNames[privacy] ?? privacy}`}
+        </p>
+        {paused && (
+          <p class="muted">
+            Publishing is paused. This adds the post to the queue without
+            sending it.
+          </p>
+        )}
+        <form
+          class="toolbar"
+          method="post"
+          action={`${uiClipPath(clip.id)}/posts/${post.platform}`}
+        >
+          <Action value="publish" primary>
+            Publish
+          </Action>
+          <a
+            class="dialog-action"
+            data-publish-cancel=""
+            href={`${clipPath(clip.id)}#${post.platform}`}
+            autofocus
+          >
+            Cancel
+          </a>
+        </form>
+      </div>
+    </dialog>
   );
 }
 
@@ -1022,485 +1467,156 @@ export function ClipPage({
   timeZone,
   creator,
   message,
-}: ClipProps) {
-  const path = clipPath(clip.id);
-  const canCopy = posts.some(
-    (post) => post.platform === "youtube" && post.caption.length > 0,
-  );
-  return (
-    <Layout page="Queue">
-      <p class="back">
-        <a href="/">Back to queue</a>
-      </p>
-      <h1 class="clip-title">{clip.originalName}</h1>
-      <p class="muted metadata">
-        <span class="num">
-          {clock(clip.duration)} · {clip.width} × {clip.height}
-        </span>{" "}
-        · Version {clip.version} · <Status value={clip.status} /> · Render:{" "}
-        <Status value={clip.renderStatus} /> ·{" "}
-        {clip.approved ? "Approved" : "Not approved"}
-      </p>
-      <Notice message={message} />
-      <section aria-labelledby="media-heading">
-        <h2 id="media-heading">Media and treatment</h2>
-        <div class="media-grid">
-          <div class="stack">
-            <h3>Original</h3>
-            {clip.hasOriginal ? (
-              <>
-                <video
-                  controls
-                  playsinline
-                  preload="metadata"
-                  src={`${path}/media/original`}
-                  aria-label="Original video"
-                ></video>
-                <div
-                  class="filmstrip"
-                  aria-label="Original preview frames"
-                  data-crop-strip=""
-                  data-width={clip.width}
-                  data-height={clip.height}
-                >
-                  {[0, 1, 2, 3, 4].map((frame) => (
-                    <span class="frame" key={frame}>
-                      <img
-                        src={`${path}/thumb/${frame}`}
-                        alt={`Frame ${frame + 1}`}
-                        loading="lazy"
-                      />
-                      <span
-                        class="crop-window"
-                        aria-hidden="true"
-                        hidden
-                      ></span>
-                    </span>
-                  ))}
-                </div>
-              </>
-            ) : (
-              <p class="muted">Original unavailable.</p>
-            )}
-          </div>
-          <div class="stack">
-            <h3>Export</h3>
-            {clip.hasExport ? (
-              <>
-                <video
-                  class="export-video"
-                  controls
-                  playsinline
-                  preload="metadata"
-                  src={`${path}/media/export`}
-                  aria-label="Exported video"
-                ></video>
-                <p>
-                  <a href={`${path}/media/export`} download>
-                    Download export
-                  </a>
-                </p>
-              </>
-            ) : (
-              <p class="muted">No export yet.</p>
-            )}
-          </div>
-        </div>
-        <form
-          class="toolbar treatment-tools"
-          method="post"
-          action={uiClipPath(clip.id)}
-          data-treatment=""
-        >
-          <label class="field">
-            Preset{" "}
-            <select name="preset">
-              <option value="crop" selected={clip.preset === "crop"}>
-                Crop
-              </option>
-              <option value="blur_fit" selected={clip.preset === "blur_fit"}>
-                Blur fit
-              </option>
-            </select>
-          </label>
-          <label class="field">
-            Crop position{" "}
-            <input
-              type="range"
-              name="cropX"
-              min={0}
-              max={1}
-              step={0.01}
-              value={clip.cropX}
-            />
-          </label>
-          <Action value="treat">Save treatment</Action>
-          <Action value="render">Render saved treatment</Action>
-          <Action value="approve">Approve</Action>
-          <Action value="reject">Reject</Action>
-        </form>
-      </section>
-      <section aria-labelledby="posts-heading">
-        <h2 id="posts-heading">Posts</h2>
-        {!posts.length && <p class="muted">No post drafts for this clip.</p>}
-        {posts.map((post) => (
-          <PostPanel
-            key={post.id}
-            post={post}
-            clip={clip}
-            timeZone={timeZone}
-            creator={creator}
-            canCopy={canCopy}
-          />
-        ))}
-      </section>
-    </Layout>
-  );
-}
-
-function calendarPath(week: string) {
-  return `/calendar?week=${encodeURIComponent(week)}`;
-}
-
-export function Calendar({
-  week,
+  error,
+  platform,
+  confirmation,
+  health,
+  fps,
+  frames,
+  sourceAvailable,
+  exportAvailable,
   previous,
   next,
-  timeZone,
-  days,
-  message,
-}: CalendarProps) {
+  render,
+}: ClipProps) {
+  const orderedPosts = platforms.flatMap((platform) =>
+    posts.filter((post) => post.platform === platform),
+  );
+  const canCopy = orderedPosts.some(
+    (post) => post.platform === "youtube" && post.caption.length > 0,
+  );
+  const selected = platform ?? orderedPosts[0]?.platform;
   return (
-    <Layout page="Calendar">
-      <h1>Calendar</h1>
-      <Notice message={message} />
-      <div class="section-bar">
-        <nav class="toolbar" aria-label="Calendar weeks">
-          <a href={calendarPath(previous)}>Previous week</a>
-          <a href={calendarPath(next)}>Next week</a>
+    <Layout page="Clip" status={<OperatorStatus {...health} />}>
+      <div class="clip-toolbar queue-mono">
+        <div class="clip-identity">
+          <a href="/" aria-label="Back to Queue">
+            ← Queue
+          </a>
+          <span aria-hidden="true"> · </span>
+          <span title={clip.id}>{clip.id.slice(0, 8)}</span>
+          <span aria-hidden="true"> · </span>
+          <h1>{clip.originalName}</h1>
+          <span aria-hidden="true"> · </span>
+          <span class="clip-technical">
+            {clock(clip.duration)} · {clip.width}×{clip.height} ·{" "}
+            {numeric.format(fps)} fps
+          </span>
+        </div>
+        <nav class="clip-pager" aria-label="Adjacent clips">
+          <span aria-hidden="true">[</span>{" "}
+          {previous ? (
+            <a
+              href={clipPath(previous)}
+              data-clip-previous=""
+              aria-label="Previous clip"
+            >
+              prev
+            </a>
+          ) : (
+            <span class="muted">prev</span>
+          )}{" "}
+          {next ? (
+            <a href={clipPath(next)} data-clip-next="" aria-label="Next clip">
+              next
+            </a>
+          ) : (
+            <span class="muted">next</span>
+          )}{" "}
+          <span aria-hidden="true">]</span>
         </nav>
-        <p class="muted">
-          Week of <time datetime={week}>{week}</time> · {timeZone}
+      </div>
+      {!platform && error && (
+        <p class="clip-issue clip-page-issue form-error" role="alert">
+          {error}
         </p>
-      </div>
-      <section aria-labelledby="autofill-heading" class="calendar-autofill">
-        <h2 id="autofill-heading">Autofill</h2>
-        <form method="post" action="/ui/calendar" class="toolbar">
-          <label class="field">
-            Date <input type="date" name="date" value={week} required />
-          </label>
-          <label class="field">
-            Time ({timeZone}) <input type="time" name="time" required />
-          </label>
-          <fieldset class="toolbar inline-fieldset">
-            <legend>Platforms</legend>
-            {platforms.map((platform) => (
-              <label key={platform} class="check">
-                <input
-                  type="checkbox"
-                  name="platform"
-                  value={platform}
-                  checked
-                />{" "}
-                {platformNames[platform]}
-              </label>
-            ))}
-          </fieldset>
-          <Action value="auto">Fill daily slots</Action>
-        </form>
-      </section>
-      <div
-        class="table-wrap"
-        role="region"
-        aria-label="Week schedule"
-        tabindex={0}
-      >
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Date</th>
-              <th scope="col">Time</th>
-              <th scope="col">Clip</th>
-              <th scope="col">Platform</th>
-              <th scope="col">Status</th>
-              <th scope="col">Reschedule</th>
-            </tr>
-          </thead>
-          {days.map((day) => (
-            <tbody key={day.date} data-drop-date={day.date}>
-              {day.items.length ? (
-                day.items.map((item, i) => {
-                  const when = item.localTime.includes("T")
-                    ? item.localTime
-                    : item.localTime.includes(" ")
-                      ? item.localTime.replace(" ", "T")
-                      : `${day.date}T${item.localTime}`;
-                  return (
-                    <tr
-                      key={item.id}
-                      draggable={item.status === "queued"}
-                      data-calendar-id={
-                        item.status === "queued" ? item.id : undefined
-                      }
-                      data-calendar-time={when.slice(11, 16)}
-                    >
-                      {i === 0 && (
-                        <th
-                          rowspan={day.items.length}
-                          scope="rowgroup"
-                          class="nowrap"
-                        >
-                          <time datetime={day.date}>{day.date}</time>
-                        </th>
-                      )}
-                      <td class="num nowrap">
-                        <time datetime={when}>{when.slice(11, 16)}</time>
-                      </td>
-                      <td>
-                        <a href={clipPath(item.clipId)}>{item.name}</a>
-                      </td>
-                      <td>{platformNames[item.platform]}</td>
-                      <td>
-                        <Status value={item.status} />
-                      </td>
-                      <td>
-                        {["queued", "scheduled"].includes(item.status) ? (
-                          <form
-                            class="toolbar nowrap"
-                            method="post"
-                            action="/ui/calendar"
-                          >
-                            <input type="hidden" name="id" value={item.id} />
-                            <input
-                              type="datetime-local"
-                              name="when"
-                              value={when.slice(0, 16)}
-                              aria-label={`New time for ${item.name} on ${platformNames[item.platform]} (${timeZone})`}
-                              required
-                            />
-                            <Action value="move">Move</Action>
-                          </form>
-                        ) : (
-                          "—"
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })
-              ) : (
-                <tr>
-                  <th scope="row" class="nowrap">
-                    <time datetime={day.date}>{day.date}</time>
-                  </th>
-                  <td colspan={5} class="muted">
-                    No posts
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          ))}
-          {!days.length && (
-            <tbody>
-              <tr>
-                <td colspan={6} class="muted">
-                  No schedule for this week.
-                </td>
-              </tr>
-            </tbody>
-          )}
-        </table>
-      </div>
-    </Layout>
-  );
-}
-
-export function SystemPage({
-  accounts,
-  worker,
-  free,
-  paused,
-  publicLinks,
-  publicConfigured,
-  timeZone,
-  message,
-}: SystemProps) {
-  return (
-    <Layout page="System">
-      <h1>System</h1>
-      <Notice message={message} />
-      <section aria-labelledby="accounts-heading">
-        <h2 id="accounts-heading">Accounts</h2>
-        <div
-          class="table-wrap"
-          role="region"
-          aria-label="Platform accounts"
-          tabindex={0}
+      )}
+      <div class="clip-workspace" data-clip-workspace="" data-fps={fps}>
+        <ClipMedia
+          clip={clip}
+          frames={frames}
+          sourceAvailable={sourceAvailable}
+          exportAvailable={exportAvailable}
+          render={render}
+        />
+        <section
+          class="clip-posts"
+          aria-label="Publishing"
+          data-clip-posts=""
+          data-platform={selected}
         >
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Platform</th>
-                <th scope="col">Status</th>
-                <th scope="col">Account</th>
-                <th scope="col">Token expiry ({timeZone})</th>
-                <th scope="col">Today</th>
-                <th scope="col">OAuth</th>
-              </tr>
-            </thead>
-            <tbody>
-              {accounts.map((account) => (
-                <tr key={account.platform}>
-                  <th scope="row">{platformNames[account.platform]}</th>
-                  <td>
-                    {account.expired
-                      ? "Expired"
-                      : account.connected
-                        ? "Connected"
-                        : account.configured
-                          ? "Not connected"
-                          : "Not configured"}
-                  </td>
-                  <td>{account.name || "—"}</td>
-                  <td class="num nowrap">
-                    {account.expiresAt != null ? (
-                      <time
-                        datetime={new Date(account.expiresAt).toISOString()}
-                      >
-                        {local(account.expiresAt, timeZone).replace("T", " ")}
-                      </time>
-                    ) : account.expiresAt === null ? (
-                      "Not reported"
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                  <td class="num">{account.today}</td>
-                  <td>
-                    {account.configured ? (
-                      <form
-                        method="post"
-                        action={`/oauth/${account.platform}/start`}
-                      >
-                        <button type="submit">
-                          {account.connected || account.expired
-                            ? "Reconnect"
-                            : "Connect"}{" "}
-                          {platformNames[account.platform]}
-                        </button>
-                      </form>
-                    ) : account.platform === "instagram" ? (
-                      <span class="muted">
-                        Add Meta app credentials and a Unified Login
-                        configuration ID
-                      </span>
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                </tr>
-              ))}
-              {!accounts.length && (
-                <tr>
-                  <td colspan={6} class="muted">
-                    No accounts configured.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
-      <section aria-labelledby="operation-heading">
-        <h2 id="operation-heading">Operations</h2>
-        <div
-          class="table-wrap"
-          role="region"
-          aria-label="System operations"
-          tabindex={0}
-        >
-          <table class="operation-table">
-            <tbody>
-              <tr>
-                <th scope="row">Worker</th>
-                <td>
-                  {worker ? (
-                    <>
-                      {worker.name} · last seen{" "}
-                      <time datetime={new Date(worker.seenAt).toISOString()}>
-                        {local(worker.seenAt, timeZone).replace("T", " ")}{" "}
-                        {timeZone}
-                      </time>
-                    </>
-                  ) : (
-                    "No worker heartbeat"
+          {orderedPosts.length ? (
+            <nav class="clip-tabs" aria-label="Publishing platforms">
+              {orderedPosts.map((post) => (
+                <a
+                  key={post.platform}
+                  href={`#${post.platform}`}
+                  data-platform-target={post.platform}
+                  aria-current={selected === post.platform ? "true" : undefined}
+                >
+                  {platformNames[post.platform]}
+                  {(["failed", "needs_check", "published"] as const).some(
+                    (state) => post.status === state,
+                  ) && (
+                    <span class="status" data-state={post.status}>
+                      <span aria-hidden="true"> ·</span>
+                      <span class="sr-only"> ({words(post.status)})</span>
+                    </span>
                   )}
-                </td>
-                <td></td>
-              </tr>
-              <tr>
-                <th scope="row">Free storage</th>
-                <td class="num">{numeric.format(free / 1024 ** 3)} GiB</td>
-                <td></td>
-              </tr>
-              <tr>
-                <th scope="row">Publishing</th>
-                <td>{paused ? "Paused" : "Running"}</td>
-                <td>
-                  <form method="post" action="/ui/system">
-                    <Action value={paused ? "resume" : "pause"}>
-                      {paused ? "Resume" : "Pause"}
-                    </Action>
-                  </form>
-                </td>
-              </tr>
-              <tr>
-                <th scope="row">Public media links</th>
-                <td>
-                  {publicLinks
-                    ? "Enabled"
-                    : publicConfigured
-                      ? "Disabled"
-                      : "Not configured"}
-                </td>
-                <td>
-                  <form method="post" action="/ui/system">
-                    <Action
-                      value={publicLinks ? "links_off" : "links_on"}
-                      disabled={!publicLinks && !publicConfigured}
-                    >
-                      {publicLinks ? "Disable links" : "Enable links"}
-                    </Action>
-                  </form>
-                </td>
-              </tr>
-              <tr>
-                <th scope="row">Storage cleanup</th>
-                <td>Preview eligible files before purging.</td>
-                <td>
-                  <form class="toolbar" method="post" action="/ui/system">
-                    <Action value="purge_preview">Preview purge</Action>
-                    <Action value="purge">Purge eligible files</Action>
-                  </form>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
+                </a>
+              ))}
+            </nav>
+          ) : (
+            <p class="muted">No posts for this clip.</p>
+          )}
+          {orderedPosts.map((post) => (
+            <PostPanel
+              key={post.id}
+              post={post}
+              clip={clip}
+              timeZone={timeZone}
+              creator={creator}
+              canCopy={canCopy}
+              issue={
+                platform === post.platform
+                  ? error
+                  : post.platform === "tiktok"
+                    ? message
+                    : undefined
+              }
+            />
+          ))}
+        </section>
+      </div>
+      {confirmation && <PublishConfirmation clip={clip} {...confirmation} />}
     </Layout>
   );
 }
 
-export function ErrorPage({ message }: { message: string }) {
+export function ErrorPage({
+  message,
+  status,
+  system,
+}: {
+  message: string;
+  status?: number;
+  system?: boolean;
+}) {
   return (
     <Layout>
-      <h1>Request failed</h1>
-      <p class="form-error" role="alert">
-        {message}
-      </p>
-      <p>
-        <a href="/">Back to queue</a>
-      </p>
+      <section class="error-content" aria-labelledby="error-heading">
+        <h1 id="error-heading">
+          {status === 404 ? "Not found" : "Request failed"}
+        </h1>
+        <p class="form-error" role="alert">
+          {message}
+        </p>
+        <p>
+          <a href={system ? "/system#accounts" : "/"}>
+            {system ? "Back to System" : "Back to Queue"}
+          </a>
+        </p>
+      </section>
     </Layout>
   );
 }

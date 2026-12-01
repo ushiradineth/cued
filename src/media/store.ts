@@ -33,9 +33,12 @@ export class MediaStore {
     return join(this.thumbs(id), `${frame}.jpg`);
   }
 
-  freeBytes() {
+  space() {
     const fs = statfsSync(this.root);
-    return fs.bavail * fs.bsize;
+    return { free: fs.bavail * fs.bsize, total: fs.blocks * fs.bsize };
+  }
+  freeBytes() {
+    return this.space().free;
   }
 
   checkSpace(additional = 0) {
