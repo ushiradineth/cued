@@ -10,6 +10,10 @@ const ids = z.array(clipId).min(1).max(1000);
 const targets = z.array(platformId).min(1).max(3);
 const editTreatment = { action: z.literal("treat"), ids };
 const postKey = { id: clipId, platform: platformId };
+const reviewed = z.object({
+  draftVersion: z.int().nonnegative(),
+  renderVersion: z.int().positive(),
+});
 
 export const actionSchema = z.discriminatedUnion("action", [
   z.discriminatedUnion("preset", [
@@ -38,8 +42,14 @@ export const actionSchema = z.discriminatedUnion("action", [
     ids,
     platforms: targets,
     when: z.string().min(1),
+    review: reviewed.optional(),
   }),
-  z.object({ action: z.literal("publish"), ids, platforms: targets }),
+  z.object({
+    action: z.literal("publish"),
+    ids,
+    platforms: targets,
+    review: reviewed.optional(),
+  }),
   z.object({ action: z.literal("move"), id: z.uuid(), when: z.string() }),
   z.object({
     action: z.literal("auto"),
@@ -113,6 +123,15 @@ export function postAction(
       ids: [id],
       platforms: [platform],
       when: str(form, "when"),
+      review:
+        platform === "tiktok" &&
+        form.has("reviewDraft") &&
+        form.has("reviewRender")
+          ? {
+              draftVersion: Number(form.get("reviewDraft")),
+              renderVersion: Number(form.get("reviewRender")),
+            }
+          : undefined,
     };
   if (action === "caption") {
     const privacy = str(form, "privacy");

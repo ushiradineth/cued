@@ -262,7 +262,7 @@ test("Clip Detail reviews the saved caption before Publish Now and keeps errors 
     const preview = await f.post(target, { action: "publish_preview" });
     expect(preview.status).toBe(200);
     const html = await preview.text();
-    expect(html).toContain(`Publish ${id.slice(0, 8)} to YouTube now?`);
+    expect(html).toContain("Publish to YouTube?");
     expect(html).toContain("One round left.");
     expect(html).toContain("Fixture channel");
     expect(html).not.toContain("fixture-private-token");
@@ -270,6 +270,50 @@ test("Clip Detail reviews the saved caption before Publish Now and keeps errors 
     const applied = await f.post(target, { action: "publish" });
     expect(applied.headers.get("Location")).toBe(`${detail}#youtube`);
     expect(status()).toBe("queued");
+  } finally {
+    await f.close();
+  }
+});
+
+test("the login cookie protects the dashboard but does not authorize machine endpoints", async () => {
+  const f = await fixture();
+  try {
+    const request = (path: string, init?: RequestInit) =>
+      f.app.request(new URL(path, f.config.appOrigin), init);
+    const fields = {
+      username: "admin",
+      password: f.config.apiToken,
+      returnTo: "/templates",
+    };
+    const signIn = (origin: string, password = fields.password) =>
+      request("/signin", {
+        method: "POST",
+        headers: { Origin: origin },
+        body: new URLSearchParams({ ...fields, password }),
+      });
+    expect((await signIn("https://different.invalid")).status).toBe(403);
+    expect((await signIn(f.config.appOrigin, "wrong")).status).toBe(401);
+    const redirect = await signIn(f.config.appOrigin);
+    expect(redirect.status).toBe(303);
+    expect(redirect.headers.get("location")).toBe("/templates");
+    const setCookie = redirect.headers.get("set-cookie") ?? "";
+    expect(setCookie).not.toContain(f.config.apiToken);
+    expect(setCookie).toContain("HttpOnly");
+    const headers = { Cookie: setCookie.split(";", 1)[0] ?? "" };
+    expect((await request("/templates", { headers })).status).toBe(200);
+    expect((await request("/api/system", { headers })).status).toBe(401);
+    expect(
+      (await request("/worker/claim", { method: "POST", headers })).status,
+    ).toBe(401);
+    expect(
+      (await request("/ui/templates", { method: "POST", headers })).status,
+    ).toBe(403);
+    const logout = await request("/logout", {
+      method: "POST",
+      headers: { ...headers, Origin: f.config.appOrigin },
+    });
+    expect(logout.headers.get("location")).toBe("/signin");
+    expect(logout.headers.get("set-cookie")).toContain("Max-Age=0");
   } finally {
     await f.close();
   }
@@ -283,7 +327,10 @@ test("Unknown dashboard routes provide navigation without exposing any page befo
     expect(await response.text()).toContain("Back to Queue");
     expect((await f.get(`/clips/${crypto.randomUUID()}`)).status).toBe(404);
     const unauthenticated = await f.app.request("/not-a-page");
-    expect(unauthenticated.status).toBe(401);
+    expect(unauthenticated.status).toBe(303);
+    expect(unauthenticated.headers.get("location")).toBe(
+      "/signin?returnTo=%2Fnot-a-page",
+    );
     expect(await unauthenticated.text()).not.toContain("Back to Queue");
   } finally {
     await f.close();

@@ -144,7 +144,13 @@ document.addEventListener("keydown", (event) => {
     }
     const next =
       goUntil > performance.now()
-        ? { q: "/", c: "/calendar", s: "/system" }[key]
+        ? {
+            q: "/",
+            c: "/calendar",
+            t: "/templates",
+            f: "/formats",
+            s: "/system",
+          }[key]
         : undefined;
     goUntil = 0;
     if (next) {
@@ -350,17 +356,36 @@ if (entryDialog) {
 
 for (const footer of document.querySelectorAll("[data-shortcut-footer]"))
   footer.hidden = false;
+for (const section of document.querySelectorAll("[data-template-platform]")) {
+  const select = section.querySelector("[data-template-text]");
+  const update = () => {
+    section.querySelector("[data-template-body]").hidden =
+      select.value === "keep";
+    section.querySelector("[data-template-keep]").hidden =
+      select.value !== "keep";
+    section.querySelector("[data-template-custom]").hidden =
+      select.value !== "custom";
+    section.querySelector("[data-template-mode]").textContent =
+      select.selectedOptions[0].textContent;
+  };
+  select.addEventListener("change", update);
+  update();
+}
 
 const platformSection = document.querySelector("[data-clip-posts]");
 if (platformSection) {
   const panels = [...platformSection.querySelectorAll("[data-platform-panel]")];
   const links = [...platformSection.querySelectorAll("[data-platform-target]")];
+  const draftPlatforms = platformSection.querySelectorAll(
+    '#shared-draft input[name="platform"]',
+  );
   const show = () => {
     const hash = window.location.hash.slice(1);
     const platform = panels.some((panel) => panel.id === hash)
       ? hash
       : platformSection.dataset.platform;
     platformSection.setAttribute("data-enhanced", "");
+    for (const input of draftPlatforms) input.value = platform;
     for (const panel of panels) panel.hidden = panel.id !== platform;
     for (const link of links) {
       if (link.dataset.platformTarget === platform)
@@ -419,8 +444,11 @@ for (const draft of document.querySelectorAll("[data-post-draft]")) {
   const source = draft.elements.namedItem("captionSource");
   const caption = draft.elements.namedItem("caption");
   const editor = draft.querySelector("[data-caption-override]");
+  const shared = draft.querySelector("[data-shared-caption-preview]");
   const update = () => {
-    editor.hidden = caption.disabled = source.value !== "override";
+    const overridden = source.value === "override";
+    shared.hidden = overridden;
+    editor.hidden = caption.disabled = !overridden;
   };
   source.addEventListener("change", update);
   update();

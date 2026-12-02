@@ -50,9 +50,17 @@ async function dashboard(
   const vault = new AccountVault(db, config, request);
   const media = new MediaStore(config.media, config.minFree);
   const { app } = createApp(db, config, media, vault);
+  const signIn = await app.request(new URL("/signin", config.appOrigin), {
+    method: "POST",
+    headers: { Origin: config.appOrigin },
+    body: new URLSearchParams({ username: "admin", password: config.apiToken }),
+  });
+  expect(signIn.status).toBe(303);
+  const cookie = signIn.headers.get("set-cookie")?.split(";", 1)[0];
+  if (!cookie) throw new Error("Missing dashboard session");
   const send = (path: string, init?: RequestInit) => {
     const headers = new Headers(init?.headers);
-    headers.set("Authorization", `Basic ${btoa(`admin:${config.apiToken}`)}`);
+    headers.set("Cookie", cookie);
     return app.request(new URL(path, config.appOrigin), { ...init, headers });
   };
   const start = (platform: Platform) =>
@@ -210,7 +218,7 @@ test("Instagram never refreshes legacy, mismatched or expired grants", async () 
       "Reconnect Instagram in System",
     );
     const html = await (await send("/system")).text();
-    expect(html).toContain("Expired");
+    expect(html).toMatch(/expired/i);
     expect(html).toContain("Reconnect Instagram");
     expect(calls).toEqual([]);
   } finally {

@@ -1,6 +1,75 @@
-import { and, asc, count, desc, eq, gte, or } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gte,
+  lte,
+  notInArray,
+  or,
+} from "drizzle-orm";
 import type { Db } from "../db/client";
 import { jobs, posts, renders } from "../db/schema";
+
+const recentFailureMs = 5 * 60_000;
+const staleHeartbeatMs = 60_000;
+const offlineHeartbeatMs = 3 * 60_000;
+
+export type RenderFailure = { clipId: string; at: number };
+
+export type WorkerStatus =
+  | { state: "online" | "stale" | "unknown" | "offline" }
+  | { state: "error"; failure: RenderFailure };
+
+export function lastRenderFailure(
+  db: Db,
+  now = Date.now(),
+): RenderFailure | null {
+  const latest = db
+    .select({
+      clipId: renders.clipId,
+      at: renders.updatedAt,
+      status: renders.status,
+    })
+    .from(renders)
+    .where(
+      and(
+        gte(renders.updatedAt, now - recentFailureMs),
+        lte(renders.updatedAt, now),
+        or(
+          eq(renders.status, "ready"),
+          and(
+            eq(renders.status, "failed"),
+            // Clip actions also mark cancelled renders as failed.
+            notInArray(renders.failure, [
+              "",
+              "Clip rejected.",
+              "Superseded by a new treatment.",
+            ]),
+          ),
+        ),
+      ),
+    )
+    .orderBy(desc(renders.updatedAt), desc(renders.status))
+    .get();
+  return latest?.status === "failed"
+    ? { clipId: latest.clipId, at: latest.at }
+    : null;
+}
+
+export function workerStatus(
+  worker: { seenAt: number } | null,
+  failure: RenderFailure | null,
+  now = Date.now(),
+): WorkerStatus {
+  if (!worker) return { state: "unknown" };
+  const age = now - worker.seenAt;
+  if (age >= offlineHeartbeatMs) return { state: "offline" };
+  if (failure && failure.at <= now && now - failure.at <= recentFailureMs)
+    return { state: "error", failure };
+  return { state: age >= staleHeartbeatMs ? "stale" : "online" };
+}
 
 export function queueCounts(db: Db) {
   const render = new Map(

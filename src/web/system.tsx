@@ -3,10 +3,8 @@ import type { Child } from "hono/jsx";
 import type { Config } from "../config";
 import { localDateTime } from "../domain/time";
 import type { purge } from "../jobs/purge";
-import { LINK_TTL_SECONDS } from "../media/links";
 import type { Platform } from "../platforms/types";
-import { autofillTime } from "./calendar-model";
-import type { queueCounts, systemJobs } from "./system-model";
+import type { WorkerStatus, queueCounts, systemJobs } from "./system-model";
 import {
   Action,
   Layout,
@@ -15,8 +13,8 @@ import {
   clipPath,
   gib,
   platformNames,
-  workerAge,
 } from "./views";
+import { WorkerIndicator } from "./worker-status";
 
 type Account = {
   platform: Platform;
@@ -30,12 +28,10 @@ type Account = {
 };
 
 type SystemProps = ReturnType<typeof systemJobs> &
-  Pick<
-    Config,
-    "timeZone" | "dailyCap" | "originalDays" | "exportDays" | "publicOrigin"
-  > & {
+  Pick<Config, "timeZone" | "dailyCap" | "originalDays" | "exportDays"> & {
     accounts: Account[];
     worker: { name: string; seenAt: number } | null;
+    workerStatus: WorkerStatus;
     totals: ReturnType<typeof queueCounts>;
     free: number;
     total: number;
@@ -106,86 +102,86 @@ function Accounts({
   accounts,
   timeZone,
   dailyCap,
-}: Pick<SystemProps, "accounts" | "timeZone" | "dailyCap">) {
+  publicLinks,
+}: Pick<SystemProps, "accounts" | "timeZone" | "dailyCap" | "publicLinks">) {
   return (
     <SystemSection name="Accounts" id="accounts">
-      <Table
-        label="Platform accounts"
-        columns={[
-          "Platform",
-          "Account",
-          "Status",
-          "Scopes",
-          "Access expiry",
-          "Posts today",
-          "Action",
-        ]}
-      >
+      <div class="system-accounts">
         {accounts.map((account) => {
-          const scopes = account.scopes?.join(", ");
+          const platform = platformNames[account.platform];
+          const action =
+            account.connected || account.expired ? "Reconnect" : "Connect";
           const status = account.expired
             ? "Expired"
             : account.connected
-              ? "connected"
+              ? account.name || "Connected"
               : account.configured
-                ? "not connected"
-                : "not configured";
+                ? "Not connected"
+                : "Not configured";
           return (
-            <tr key={account.platform}>
-              <th scope="row">{platformNames[account.platform]}</th>
-              <td>{account.name || "—"}</td>
-              <td>{status}</td>
-              <td>
-                <span class="scope-list" title={scopes}>
-                  {scopes || "—"}
-                </span>
-              </td>
-              <td>
-                {account.expiresAt != null ? (
-                  <LocalTime at={account.expiresAt} timeZone={timeZone} />
-                ) : account.expiresAt === null ? (
-                  "Not reported"
-                ) : (
-                  "—"
-                )}
-              </td>
-              <td title="ShuClips daily scheduling cap, not provider API quota">
-                {account.today} / {dailyCap}
-              </td>
-              <td>
-                {account.configured ? (
+            <section
+              key={account.platform}
+              class="system-account"
+              aria-labelledby={`account-${account.platform}`}
+            >
+              <div class="system-account-heading">
+                <h3 id={`account-${account.platform}`}>{platform}</h3>
+                {account.configured && (
                   <form
                     method="post"
                     action={`/oauth/${account.platform}/start`}
                   >
-                    <button
-                      class="system-text-action"
-                      aria-label={`${account.connected || account.expired ? "Reconnect" : "Connect"} ${platformNames[account.platform]}`}
-                    >
-                      {account.connected || account.expired
-                        ? "Reconnect"
-                        : "Connect"}
+                    <button aria-label={`${action} ${platform}`}>
+                      {action}
                     </button>
                   </form>
-                ) : account.platform === "instagram" ? (
-                  <span title="Add Meta app credentials and a Unified Login configuration ID">
-                    Needs Meta setup
-                  </span>
-                ) : (
-                  "—"
                 )}
-              </td>
-            </tr>
+              </div>
+              <p class={account.expired ? "system-warn" : "muted"}>{status}</p>
+              {!account.configured && account.platform === "instagram" && (
+                <p class="muted">
+                  Needs Meta app credentials and a Unified Login configuration
+                  ID.
+                </p>
+              )}
+              {account.connected && (
+                <>
+                  {!publicLinks && account.platform !== "youtube" && (
+                    <p class="system-warn">
+                      Publishing unavailable: media links disabled.
+                    </p>
+                  )}
+                  <p>
+                    {account.today} / {dailyCap} posts today
+                  </p>
+                  {(account.scopes?.length ||
+                    account.expiresAt !== undefined) && (
+                    <details class="system-account-details">
+                      <summary>Connection details</summary>
+                      {!!account.scopes?.length && (
+                        <p>Scopes: {account.scopes.join(", ")}</p>
+                      )}
+                      {account.expiresAt !== undefined && (
+                        <p>
+                          Access expiry:{" "}
+                          {account.expiresAt === null ? (
+                            "Not reported"
+                          ) : (
+                            <LocalTime
+                              at={account.expiresAt}
+                              timeZone={timeZone}
+                            />
+                          )}
+                        </p>
+                      )}
+                    </details>
+                  )}
+                </>
+              )}
+            </section>
           );
         })}
-      </Table>
-      {accounts.some(
-        (account) => account.platform === "tiktok" && account.connected,
-      ) && (
-        <p class="system-warn">
-          TikTok sign-in does not confirm Direct Post approval.
-        </p>
-      )}
+      </div>
     </SystemSection>
   );
 }
@@ -195,7 +191,7 @@ function Cleanup({ cleanup }: { cleanup?: SystemProps["cleanup"] }) {
   return (
     <>
       <form action="/ui/system#storage" method="post" class="storage-actions">
-        <Action value="purge_preview">Run purge (dry run)</Action>
+        <Action value="purge_preview">Preview cleanup</Action>
         {cleanup?.dryRun && hasFiles && (
           <button
             type="submit"
@@ -203,7 +199,7 @@ function Cleanup({ cleanup }: { cleanup?: SystemProps["cleanup"] }) {
             value="purge"
             data-confirm-purge=""
           >
-            Purge eligible files
+            Delete eligible files
           </button>
         )}
       </form>
@@ -221,6 +217,7 @@ function Cleanup({ cleanup }: { cleanup?: SystemProps["cleanup"] }) {
 export function SystemPage({
   accounts,
   worker,
+  workerStatus,
   completed,
   active,
   totals,
@@ -229,7 +226,6 @@ export function SystemPage({
   free,
   total,
   publicLinks,
-  publicOrigin,
   timeZone,
   dailyCap,
   originalDays,
@@ -237,47 +233,66 @@ export function SystemPage({
   message,
   cleanup,
 }: SystemProps) {
-  const age = worker ? workerAge(worker) : 0;
   const used = Math.max(0, total - free);
   return (
     <Layout
       page="System"
       status={
         <OperatorStatus
-          worker={worker}
-          free={free}
+          workerStatus={workerStatus}
           rendering={totals.render.active}
           publishing={totals.publish.active}
         />
       }
     >
-      <h1 class="sr-only">System</h1>
       <div class="system-settings">
+        <div class="system-title">
+          <h1>System</h1>
+          <form method="post" action="/logout">
+            <button type="submit">Sign out</button>
+          </form>
+        </div>
         <Notice message={message} />
-        <Accounts accounts={accounts} timeZone={timeZone} dailyCap={dailyCap} />
+        <Accounts
+          accounts={accounts}
+          timeZone={timeZone}
+          dailyCap={dailyCap}
+          publicLinks={publicLinks}
+        />
         <SystemSection name="Worker" id="worker">
-          <div class="system-worker queue-mono">
-            <p>{worker?.name ?? "No worker heartbeat"}</p>
-            <p>
-              {worker && (
-                <span title={localDateTime(worker.seenAt, timeZone)}>
-                  {age < 3 ? "online" : "offline"} · {age}m ago
-                </span>
-              )}
-            </p>
-            <p>{active.find((render) => render.encoder)?.encoder ?? "—"}</p>
-            <p>{completed} completed today</p>
+          <div class="system-worker-summary">
+            <WorkerIndicator status={workerStatus} />
+            <span>{completed} renders completed today</span>
           </div>
+          <p class="muted">
+            {worker ? (
+              <>
+                {worker.name} · Last heartbeat{" "}
+                <LocalTime at={worker.seenAt} timeZone={timeZone} />
+              </>
+            ) : (
+              "No heartbeat received yet."
+            )}
+          </p>
+          {workerStatus.state === "error" && (
+            <p>
+              Failed render:{" "}
+              <a href={clipPath(workerStatus.failure.clipId)}>
+                clip {workerStatus.failure.clipId.slice(0, 8)}
+              </a>{" "}
+              · <LocalTime at={workerStatus.failure.at} timeZone={timeZone} />
+            </p>
+          )}
           {active.map(({ clipId, encoder, since }) => (
             <div class="system-worker queue-mono" key={clipId}>
               <a href={clipPath(clipId)} title={clipId}>
                 {clipId.slice(0, 8)}
               </a>
-              <p>rendering</p>
+              <p>Rendering</p>
               <p>
                 <LocalTime at={since} timeZone={timeZone} />
               </p>
-              <p>{encoder ?? "—"}</p>
+              {encoder && <p>{encoder}</p>}
             </div>
           ))}
           {!!active.length && (
@@ -288,58 +303,40 @@ export function SystemPage({
           )}
         </SystemSection>
         <SystemSection name="Queue" id="queue">
+          {paused && <p class="system-warn">Publishing paused</p>}
           <Table
             label="Queue counts"
             columns={["Type", "Queued", "Running", "Failed"]}
           >
             {(["render", "publish"] as const).map((kind) => (
               <tr key={kind}>
-                <th scope="row">{kind}</th>
+                <th scope="row">{kind === "render" ? "Render" : "Publish"}</th>
                 <td>{totals[kind].queued}</td>
                 <td>{totals[kind].active}</td>
                 <td>{totals[kind].failed}</td>
               </tr>
             ))}
           </Table>
-          <Table
-            label="Upcoming publishing jobs"
-            columns={["Job", "Clip", "State", "Not before"]}
-          >
-            {jobs.length ? (
-              jobs.map((job) => (
+          {!!jobs.length && (
+            <Table
+              label="Publishing jobs"
+              columns={["Clip", "Status", "Not before"]}
+            >
+              {jobs.map((job) => (
                 <tr key={job.id}>
-                  <th scope="row" title={job.id}>
-                    {job.id.slice(0, 8)}
-                  </th>
-                  <td>
+                  <th scope="row">
                     <a href={clipPath(job.clipId)} title={job.clipId}>
                       {job.clipId.slice(0, 8)}
                     </a>
-                  </td>
+                  </th>
                   <td>{job.state}</td>
                   <td>
                     <LocalTime at={job.notBefore} timeZone={timeZone} />
                   </td>
                 </tr>
-              ))
-            ) : (
-              <tr>
-                <td colspan={4} class="muted">
-                  No publishing jobs.
-                </td>
-              </tr>
-            )}
-          </Table>
-          <form
-            method="post"
-            action="/ui/system"
-            class="toolbar system-publish"
-          >
-            <span>Publishing {paused ? "paused" : "running"}</span>
-            <Action value={paused ? "resume" : "pause"}>
-              {paused ? "Resume" : "Pause"}
-            </Action>
-          </form>
+              ))}
+            </Table>
+          )}
         </SystemSection>
         <SystemSection name="Storage" id="storage">
           <p class="queue-mono">
@@ -354,61 +351,15 @@ export function SystemPage({
           />
           <dl class="system-fields">
             <div>
-              <dt>Delete originals after all platforms done</dt>
+              <dt>Originals after all platforms finish</dt>
               <dd>{originalDays} days</dd>
             </div>
             <div>
-              <dt>Keep exports</dt>
+              <dt>Exports</dt>
               <dd>{exportDays} days</dd>
             </div>
           </dl>
           <Cleanup cleanup={cleanup} />
-        </SystemSection>
-        <SystemSection name="Public media links" id="media-links">
-          <p class="queue-mono">
-            {publicLinks
-              ? "enabled"
-              : publicOrigin
-                ? "disabled"
-                : "not configured"}
-            {publicOrigin &&
-              ` · ${new URL(publicOrigin).hostname} · lifetime ${LINK_TTL_SECONDS / 3600}h`}
-          </p>
-          <form action="/ui/system" method="post">
-            <Action
-              value={publicLinks ? "links_off" : "links_on"}
-              disabled={!publicOrigin}
-            >
-              {publicLinks ? "Disable links" : "Enable links"}
-            </Action>
-          </form>
-          <p class="muted">
-            {publicOrigin
-              ? "Signed export requests are not recorded here."
-              : "A separate HTTPS origin is required for Instagram and TikTok to fetch exports."}
-          </p>
-        </SystemSection>
-        <SystemSection name="Defaults" id="defaults">
-          <dl class="system-fields system-defaults">
-            <div>
-              <dt>Timezone</dt>
-              <dd>{timeZone}</dd>
-            </div>
-            <div>
-              <dt>Auto-fill cadence</dt>
-              <dd>Every day at {autofillTime}</dd>
-            </div>
-            <div>
-              <dt>Daily cap per platform</dt>
-              <dd>{dailyCap} posts</dd>
-            </div>
-          </dl>
-        </SystemSection>
-        <SystemSection name="CLI token" id="cli-token">
-          <p class="queue-mono">Managed on the server</p>
-          <p class="muted">
-            The dashboard does not display or rotate the CLI token.
-          </p>
         </SystemSection>
       </div>
     </Layout>

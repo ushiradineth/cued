@@ -15,6 +15,8 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { z } from "zod";
 import css from "./static/app.css" with { type: "text" };
+import systemCss from "./static/system.css" with { type: "text" };
+import formatCss from "./static/format-editor.css" with { type: "text" };
 import js from "./static/app.js" with { type: "text" };
 import formatEditor from "./static/format-editor.js" with { type: "text" };
 import { browserGeometry } from "./geometry-asset" with { type: "macro" };
@@ -80,8 +82,20 @@ import {
   queueState,
   queueUrl,
 } from "./queue-model";
-import { queueCounts, systemJobs } from "./system-model";
+import {
+  lastRenderFailure,
+  queueCounts,
+  systemJobs,
+  workerStatus,
+} from "./system-model";
 import { SystemPage } from "./system";
+import {
+  createDashboardSession,
+  safeReturnTo,
+  SignInPage,
+  signInCss,
+  signInLocation,
+} from "./sign-in";
 import { readTemplateForm, templatePageUrl, TemplatesPage } from "./templates";
 import { ClipPage, ErrorPage, Queue, type ClipProps } from "./views";
 const geometryScript = browserGeometry();
@@ -89,16 +103,6 @@ const geometryScript = browserGeometry();
 function equal(wanted: string, provided: string) {
   const digest = (value: string) => createHash("sha256").update(value).digest();
   return timingSafeEqual(digest(wanted), digest(provided));
-}
-
-function auth(header: string, token: string, basic: boolean) {
-  if (header.startsWith("Bearer "))
-    return equal(token, header.slice(7)) ? "bearer" : null;
-  if (!basic || !header.startsWith("Basic ")) return null;
-  const decoded = Buffer.from(header.slice(6), "base64").toString("utf8");
-  return decoded.startsWith("admin:") && equal(token, decoded.slice(6))
-    ? "basic"
-    : null;
 }
 
 async function parseJson(c: Context) {
@@ -141,6 +145,7 @@ export function createApp(
   vault = new AccountVault(db, config),
 ) {
   const app = new Hono();
+  const sessions = createDashboardSession(config);
   const upload = new Uploads(db, media);
   const worker = new RenderJobs(db, media, config.maxExport);
   const schedule = new Posts(db, {
@@ -160,27 +165,81 @@ export function createApp(
     );
     if (c.req.path === "/healthz" && c.req.method === "GET")
       return c.text("ok");
-    const isWorker = c.req.path.startsWith("/worker/");
-    const method = auth(
-      c.req.header("Authorization") ?? "",
-      isWorker ? config.workerToken : config.apiToken,
-      !isWorker,
-    );
-    if (!method) {
-      if (!isWorker && !c.req.path.startsWith("/api/"))
-        c.header("WWW-Authenticate", 'Basic realm="Clips", charset="UTF-8"');
+    const { path, method } = c.req;
+    if (path === "/signin" || path === "/static/sign-in.css") return next();
+    const isWorker = path.startsWith("/worker/");
+    const apiOnly = /^(?:\/api|\/worker)(?:\/|$)/.test(path);
+    const header = c.req.header("Authorization") ?? "";
+    const bearer =
+      header.startsWith("Bearer ") &&
+      equal(isWorker ? config.workerToken : config.apiToken, header.slice(7));
+    const cookie = !apiOnly && sessions.hasSession(c);
+    if (!bearer && !cookie) {
+      if (
+        method === "GET" &&
+        !apiOnly &&
+        !/^\/(?:uploads|static|oauth)\b|\/(?:media|thumb)\//.test(path)
+      ) {
+        const url = new URL(c.req.url);
+        return c.redirect(signInLocation(url.pathname + url.search), 303);
+      }
       return c.text("Authentication required.", 401);
     }
-    if (!["GET", "HEAD"].includes(c.req.method)) {
+    if (!["GET", "HEAD"].includes(method)) {
       const origin = c.req.header("Origin");
       if (
         (origin && origin !== config.appOrigin) ||
-        (method === "basic" && origin !== config.appOrigin)
+        (!bearer && !sessions.isSameOrigin(c))
       ) {
         throw new Problem("Cross-origin writes are not permitted.", 403);
       }
     }
     await next();
+  });
+  app.get("/static/sign-in.css", (c) =>
+    c.body(signInCss, 200, { "Content-Type": "text/css; charset=utf-8" }),
+  );
+  app.get("/signin", (c) =>
+    c.html(<SignInPage returnTo={safeReturnTo(c.req.query("returnTo"))} />),
+  );
+  app.post("/signin", async (c) => {
+    if (!sessions.isSameOrigin(c)) return c.text("Forbidden", 403);
+    if (
+      !c.req
+        .header("Content-Type")
+        ?.startsWith("application/x-www-form-urlencoded")
+    )
+      return c.text("Unsupported form encoding.", 415);
+    const form = new URLSearchParams(
+      (await bodyChunk(c.req.raw, 8192)).toString(),
+    );
+    const target = safeReturnTo(form.get("returnTo"));
+    const result = sessions.attempt(form.get("username"), form.get("password"));
+    if (result.kind === "limited") {
+      c.header("Retry-After", String(result.retryAfter));
+      return c.html(
+        <SignInPage
+          returnTo={target}
+          error="Too many attempts. Try again shortly."
+        />,
+        429,
+      );
+    }
+    if (result.kind === "invalid")
+      return c.html(
+        <SignInPage
+          returnTo={target}
+          error="Incorrect username or password."
+        />,
+        401,
+      );
+    sessions.setSession(c);
+    return c.redirect(target, 303);
+  });
+  app.post("/logout", (c) => {
+    if (!sessions.isSameOrigin(c)) return c.text("Forbidden", 403);
+    sessions.clearSession(c);
+    return c.redirect("/signin", 303);
   });
 
   app.onError((error, c) => {
@@ -217,6 +276,10 @@ export function createApp(
 
   const latestWorker = () =>
     db.select().from(workers).orderBy(desc(workers.seenAt)).get() ?? null;
+  const currentWorkerStatus = (worker = latestWorker()) => {
+    const now = Date.now();
+    return workerStatus(worker, lastRenderFailure(db, now), now);
+  };
   const startOfDay = () =>
     localToMillis(
       `${localDate(Date.now(), config.timeZone)}T00:00`,
@@ -258,16 +321,19 @@ export function createApp(
       timeZone: config.timeZone,
     };
   };
-  const systemPage = () => ({
-    ...system(),
-    ...media.space(),
-    ...systemJobs(db, startOfDay()),
-    totals: queueCounts(db),
-    dailyCap: config.dailyCap,
-    originalDays: config.originalDays,
-    exportDays: config.exportDays,
-    publicOrigin: config.publicOrigin,
-  });
+  const systemPage = () => {
+    const current = system();
+    return {
+      ...current,
+      workerStatus: currentWorkerStatus(current.worker),
+      ...media.space(),
+      ...systemJobs(db, startOfDay()),
+      totals: queueCounts(db),
+      dailyCap: config.dailyCap,
+      originalDays: config.originalDays,
+      exportDays: config.exportDays,
+    };
+  };
 
   const renderClip = (id: string) =>
     db.transaction((tx) => queueRender(tx, getClip(tx, id), Date.now()));
@@ -297,9 +363,9 @@ export function createApp(
         });
         break;
       case "schedule":
-        return schedule.schedule(a.ids, a.platforms, a.when);
+        return schedule.schedule(a.ids, a.platforms, a.when, a.review);
       case "publish":
-        return schedule.schedule(a.ids, a.platforms);
+        return schedule.schedule(a.ids, a.platforms, undefined, a.review);
       case "move":
         schedule.move(a.id, a.when);
         break;
@@ -342,8 +408,7 @@ export function createApp(
   const operatorHealth = () => {
     const counts = queueCounts(db);
     return {
-      worker: latestWorker(),
-      free: media.freeBytes(),
+      workerStatus: currentWorkerStatus(),
       rendering: counts.render.active,
       publishing: counts.publish.active,
     };
@@ -447,13 +512,22 @@ export function createApp(
               .map((clip) => clip.id),
           )
         }
-        worker={latestWorker()}
-        free={media.freeBytes()}
+        workerStatus={currentWorkerStatus()}
       />,
     );
   });
   app.get("/clips/:id", async (c) =>
-    c.html(<ClipPage {...await viewClip(clipId.parse(c.req.param("id")))} />),
+    c.html(
+      <ClipPage
+        {...await viewClip(clipId.parse(c.req.param("id")))}
+        platform={platformId.safeParse(c.req.query("platform")).data}
+        draftNotice={
+          c.req.query("templateApplied") === "1"
+            ? "Template applied."
+            : undefined
+        }
+      />,
+    ),
   );
   app.get("/calendar", (c) =>
     c.html(
@@ -509,7 +583,9 @@ export function createApp(
     );
   });
   app.get("/static/app.css", (c) =>
-    c.body(css, 200, { "Content-Type": "text/css; charset=utf-8" }),
+    c.body(`${css}\n${systemCss}\n${formatCss}`, 200, {
+      "Content-Type": "text/css; charset=utf-8",
+    }),
   );
   app.get("/static/app.js", (c) =>
     c.body(js, 200, { "Content-Type": "text/javascript; charset=utf-8" }),
@@ -571,20 +647,22 @@ export function createApp(
     const platform = platformId.parse(c.req.param("platform"));
     const form = await parseForm(c);
     try {
-      if (form.get("action") === "publish_preview") {
+      const operation = form.get("action");
+      if (operation === "publish_preview" || operation === "schedule_preview") {
         const data = await viewClip(id);
         const post = data.posts.find((post) => post.platform === platform);
         if (
           !post ||
           !["draft", "cancelled"].includes(post.status) ||
           !data.clip.approved ||
-          !data.clip.hasExport
+          !data.clip.hasExport ||
+          (platform === "tiktok" && !post.options.privacy)
         ) {
           return c.html(
             <ClipPage
               {...data}
               platform={platform}
-              error="An approved export and an editable draft are needed to publish."
+              error="An approved export and a ready draft are required."
             />,
             409,
           );
@@ -598,6 +676,10 @@ export function createApp(
               post,
               accountName,
               paused: getSetting(db, "paused") === "on",
+              when:
+                operation === "schedule_preview"
+                  ? z.string().min(1).parse(form.get("when"))
+                  : undefined,
             }}
           />,
         );
@@ -620,9 +702,11 @@ export function createApp(
   app.post("/ui/clips/:id/draft", async (c) => {
     const id = clipId.parse(c.req.param("id"));
     const form = await parseForm(c);
+    const platform = platformId.safeParse(form.get("platform")).data;
+    const action = form.get("action");
     try {
       getClip(db, id);
-      switch (form.get("action")) {
+      switch (action) {
         case "save_shared":
           schedule.saveSharedCaption(
             id,
@@ -641,13 +725,20 @@ export function createApp(
       return c.html(
         <ClipPage
           {...data}
-          sharedCaption={form.get("sharedCaption") ?? data.sharedCaption}
+          platform={platform}
+          submittedSharedCaption={form.get("sharedCaption") ?? undefined}
           draftError={failure.text}
         />,
         failure.status,
       );
     }
-    return c.redirect(`/clips/${id}#shared-draft`, 303);
+    const query = new URLSearchParams();
+    if (platform) query.set("platform", platform);
+    if (action === "apply_template") query.set("templateApplied", "1");
+    return c.redirect(
+      `/clips/${id}${query.size ? `?${query}` : ""}#shared-draft`,
+      303,
+    );
   });
   app.post("/ui/templates", async (c) => {
     const form = await parseForm(c);

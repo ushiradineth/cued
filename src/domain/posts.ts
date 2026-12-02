@@ -370,9 +370,10 @@ export class Posts {
             title: "title" in draft ? draft.title : undefined,
             caption: draft.caption ?? caption,
             captionOverride: draft.caption !== null,
-            options: JSON.stringify("options" in draft ? draft.options : {}),
-            tiktokPreferences:
-              "preferences" in draft ? draft.preferences : undefined,
+            options: JSON.stringify(
+              "options" in draft ? draft.options : draft.preferences,
+            ),
+            tiktokPreferences: "preferences" in draft ? null : undefined,
             updatedAt,
           })
           .where(eq(posts.id, post.id))
@@ -503,16 +504,39 @@ export class Posts {
     ids: string[],
     platforms: Platform[],
     local?: string,
-    now = Date.now(),
+    review?: { draftVersion: number; renderVersion: number },
   ) {
+    const now = Date.now();
     const when =
       local === undefined ? now : localToMillis(local, this.policy.timeZone);
     if (when < now) throw new Problem("The scheduled time is in the past.");
+    if (
+      review &&
+      (ids.length !== 1 || platforms.length !== 1 || platforms[0] !== "tiktok")
+    )
+      throw new Problem("Confirm one TikTok post at a time.");
     return this.db.transaction(
       (tx) => {
-        for (const id of new Set(ids))
-          for (const platform of new Set(platforms))
-            this.queue(tx, getPost(tx, id, platform), when, now);
+        for (const id of new Set(ids)) {
+          for (const platform of new Set(platforms)) {
+            const post = getPost(tx, id, platform);
+            if (review) {
+              if (
+                post.updatedAt !== review.draftVersion ||
+                getClip(tx, id).version !== review.renderVersion
+              )
+                throw new Problem(
+                  "The draft or export changed. Review it before confirming.",
+                  409,
+                );
+              post.options = JSON.stringify({
+                ...optionsFor(post),
+                consent: true,
+              });
+            }
+            this.queue(tx, post, when, now);
+          }
+        }
         return { count: new Set(ids).size * new Set(platforms).size };
       },
       { behavior: "immediate" },

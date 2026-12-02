@@ -12,6 +12,8 @@ import type { creatorInfo } from "../platforms/tiktok";
 import type { Options, Platform } from "../platforms/types";
 import type { VideoLayout } from "../render/format-geometry";
 import { FormatControls, type FormatChoices } from "./format-controls";
+import { WorkerIndicator } from "./worker-status";
+import type { WorkerStatus } from "./system-model";
 import {
   canQueueRender,
   nextPostAt,
@@ -33,14 +35,21 @@ export type ClipProps = {
   formats: FormatChoices;
   formatSource: { id: string; name: string } | null;
   templates: { name: string }[];
+  submittedSharedCaption?: string | undefined;
   draftError?: string | undefined;
+  draftNotice?: string | undefined;
   timeZone: string;
   creator?: CreatorInfo | undefined;
   message?: string | undefined;
   error?: string | undefined;
   platform?: Platform | undefined;
   confirmation?:
-    | { post: PostView; accountName?: string | undefined; paused: boolean }
+    | {
+        post: PostView;
+        accountName?: string | undefined;
+        paused: boolean;
+        when?: string | undefined;
+      }
     | undefined;
   health: Parameters<typeof OperatorStatus>[0];
   fps: number;
@@ -144,6 +153,11 @@ export function Notice({ message }: { message?: string | undefined }) {
   ) : null;
 }
 
+// HTML discards the first newline after a textarea's opening tag.
+export function textareaContent(value: string) {
+  return `\n${value}`;
+}
+
 export function Action({
   value,
   children,
@@ -204,33 +218,21 @@ const local = (at: number, timeZone: string) => {
 const numeric = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
 export const gib = (bytes: number) => numeric.format(bytes / 2 ** 30);
 
-export const workerAge = (worker: { seenAt: number }) =>
-  Math.max(0, Math.floor((Date.now() - worker.seenAt) / 60_000));
-
 export function OperatorStatus({
-  worker,
-  free,
+  workerStatus,
   rendering,
   publishing,
 }: {
-  worker: { name: string; seenAt: number } | null;
-  free: number;
+  workerStatus: WorkerStatus;
   rendering: number;
   publishing: number;
 }) {
-  const seen = worker ? workerAge(worker) : undefined;
   return (
-    <p class="queue-system queue-mono">
-      <span>
-        {worker && seen !== undefined
-          ? `worker: ${seen < 3 ? "online" : "offline"} (${worker.name}) · ${seen}m ago`
-          : "worker: not seen"}
-      </span>{" "}
-      <span>disk {gib(free)} GiB free</span>{" "}
-      <span>
-        queue {rendering} rendering · {publishing} publishing
-      </span>
-    </p>
+    <div class="queue-system">
+      <WorkerIndicator status={workerStatus} />
+      {rendering > 0 && <span>{rendering} rendering</span>}
+      {publishing > 0 && <span>{publishing} publishing</span>}
+    </div>
   );
 }
 
@@ -246,6 +248,8 @@ const queueShortcuts = [
 const globalShortcuts = [
   ["g q", "queue"],
   ["g c", "calendar"],
+  ["g t", "templates"],
+  ["g f", "formats"],
   ["g s", "system"],
   ["?", "shortcuts"],
 ] as const;
@@ -532,14 +536,12 @@ export function Queue({
   model,
   timeZone,
   previews,
-  worker,
-  free,
+  workerStatus,
 }: {
   model: ReturnType<typeof queueModel>;
   timeZone: string;
   previews: Set<string>;
-  worker: Parameters<typeof OperatorStatus>[0]["worker"];
-  free: number;
+  workerStatus: WorkerStatus;
 }) {
   const { clips, state, counts } = model;
   const sortUrl = queueUrl({
@@ -559,8 +561,7 @@ export function Queue({
       page="Queue"
       status={
         <OperatorStatus
-          worker={worker}
-          free={free}
+          workerStatus={workerStatus}
           rendering={model.rendering}
           publishing={model.publishing}
         />
@@ -827,7 +828,17 @@ function SharedDraft({
   sharedCaption,
   templates,
   draftError,
-}: Pick<ClipProps, "clip" | "sharedCaption" | "templates" | "draftError">) {
+  draftNotice,
+  platform,
+}: Pick<
+  ClipProps,
+  | "clip"
+  | "sharedCaption"
+  | "templates"
+  | "draftError"
+  | "draftNotice"
+  | "platform"
+>) {
   const id = "shared-caption";
   return (
     <section
@@ -843,10 +854,11 @@ function SharedDraft({
             action={`${uiClipPath(clip.id)}/draft`}
             data-template-apply=""
           >
+            <input type="hidden" name="platform" value={platform} />
             <label class="field">
               Post template
               <select name="template" required>
-                <option value="">Choose a template</option>
+                <option value="">Select a template</option>
                 {templates.map(({ name }) => (
                   <option key={name} value={name}>
                     {name}
@@ -854,14 +866,16 @@ function SharedDraft({
                 ))}
               </select>
             </label>
-            <Action value="apply_template">Apply</Action>
+            <Action value="apply_template">Apply template</Action>
           </form>
         )}
         <a href={`/templates?clip=${clip.id}`}>
           {templates.length ? "Manage templates" : "Create a post template"}
         </a>
       </div>
+      <Notice message={draftNotice} />
       <form class="stack" method="post" action={`${uiClipPath(clip.id)}/draft`}>
+        <input type="hidden" name="platform" value={platform} />
         <h2 id="shared-draft-heading">Shared caption</h2>
         <p class="muted" id="shared-caption-hint">
           Used on all three platforms unless overridden. Queued and published
@@ -881,7 +895,7 @@ function SharedDraft({
             aria-labelledby="shared-draft-heading"
             aria-describedby="shared-caption-hint"
           >
-            {sharedCaption}
+            {textareaContent(sharedCaption)}
           </textarea>
         </div>
         <div class="toolbar shared-draft-tools">
@@ -905,11 +919,13 @@ function PostDraft({
   action,
   creator,
   clip,
+  sharedCaption,
 }: {
   post: PostView;
   action: string;
   creator: CreatorInfo | undefined;
   clip: ClipSummary;
+  sharedCaption: string;
 }) {
   const { platform, options } = post;
   const privacy =
@@ -949,23 +965,28 @@ function PostDraft({
         </label>
       )}
       <label class="field">
-        {platform === "youtube" ? "Description source" : "Caption source"}
+        {platform === "youtube" ? "Description" : "Caption"}
         <select name="captionSource">
           <option value="shared" selected={!post.captionOverride}>
             Shared caption
           </option>
           <option value="override" selected={post.captionOverride}>
-            Override for {platformNames[platform]}
+            Custom {platform === "youtube" ? "description" : "caption"}
           </option>
         </select>
+      </label>
+      <label class="field" data-shared-caption-preview="">
+        {platform === "youtube"
+          ? "Description from shared caption"
+          : "Shared caption for this post"}
+        <textarea rows={3} readonly placeholder="No shared caption saved.">
+          {textareaContent(sharedCaption)}
+        </textarea>
       </label>
       <div data-caption-override="">
         <label class="field">
           <span>
-            {platform === "youtube"
-              ? "Description override"
-              : "Caption override"}{" "}
-            ·{" "}
+            {platform === "youtube" ? "Custom description" : "Custom caption"} ·{" "}
             <FieldLength
               id={captionId}
               value={post.caption}
@@ -974,7 +995,7 @@ function PostDraft({
             />
           </span>
           <textarea id={captionId} name="caption" rows={3}>
-            {post.caption}
+            {textareaContent(post.caption)}
           </textarea>
         </label>
       </div>
@@ -999,33 +1020,7 @@ function PostDraft({
       )}
       {platform === "tiktok" && (
         <>
-          {post.tiktokPreferences && (
-            <div class="stack tiktok-template-preferences">
-              <p>
-                <strong>Saved TikTok preferences</strong>
-              </p>
-              <p class="muted">
-                {privacyNames[post.tiktokPreferences.privacy] ??
-                  "No visibility chosen"}{" "}
-                · Comments {post.tiktokPreferences.comments ? "on" : "off"} ·
-                Duet {post.tiktokPreferences.duet ? "on" : "off"} · Stitch{" "}
-                {post.tiktokPreferences.stitch ? "on" : "off"}
-              </p>
-              <p class="muted">
-                Choose the settings for this post below. Templates don’t carry
-                over TikTok posting consent.
-              </p>
-            </div>
-          )}
           <div class="stack">
-            {creator?.nickname && (
-              <p class="muted">Creator: {creator.nickname}</p>
-            )}
-            {!creator && (
-              <p class="muted">
-                Creator settings unavailable. Only private visibility is shown.
-              </p>
-            )}
             {creator?.maxDuration != null &&
               clip.duration > creator.maxDuration && (
                 <p class="form-error">
@@ -1034,11 +1029,17 @@ function PostDraft({
                 </p>
               )}
             <label class="field">
-              Who can view{" "}
+              Visibility{" "}
               <select name="privacy">
-                <option value="" selected={!privacy.includes(picked)}>
+                <option value="" selected={!picked}>
                   Choose visibility
                 </option>
+                {picked && !privacy.includes(picked) && (
+                  <option value={picked} selected>
+                    {privacyNames[picked] ?? words(picked)} ·{" "}
+                    {creator ? "Unavailable" : "Not verified"}
+                  </option>
+                )}
                 {privacy.map((value) => (
                   <option key={value} value={value} selected={picked === value}>
                     {privacyNames[value] ?? words(value)}
@@ -1067,19 +1068,23 @@ function PostDraft({
               disabled={creator?.stitchDisabled}
             />
           </div>
-          <Toggle
-            name="consent"
-            label="I agree to TikTok’s Music Usage Confirmation."
-            checked={options.consent}
-          />
+          <details class="post-disclosure">
+            <summary>Calendar auto-fill</summary>
+            <Toggle
+              name="consent"
+              label="I confirm music usage for this clip."
+              checked={options.consent}
+            />
+            <p class="muted">
+              <TikTokMusicLink />. Not needed when scheduling this clip
+              directly.
+            </p>
+          </details>
           <input
             type="hidden"
             name="consentProof"
             value={tiktokConsentProof(post.caption || post.title)}
           />
-          <p class="muted">
-            Save any caption changes before confirming music usage.
-          </p>
         </>
       )}
       {platform === "instagram" && (
@@ -1101,12 +1106,14 @@ function PostPanel({
   clip,
   timeZone,
   creator,
+  sharedCaption,
   issue,
 }: {
   post: PostView;
   clip: ClipSummary;
   timeZone: string;
   creator: CreatorInfo | undefined;
+  sharedCaption: string;
   issue?: string | undefined;
 }) {
   const action = `${uiClipPath(clip.id)}/posts/${post.platform}`;
@@ -1116,10 +1123,17 @@ function PostPanel({
   const editable = isEditablePost(post);
   const manual = ["manual", "needs_check"].includes(post.status);
   const hasApprovedExport = clip.approved && clip.hasExport;
-  const needsTikTokReview =
-    post.platform === "tiktok" &&
-    (!post.options.privacy || !post.options.consent);
-  const canDispatch = hasApprovedExport && !needsTikTokReview;
+  const tiktok = post.platform === "tiktok";
+  const tiktokIssue =
+    tiktok &&
+    (!post.options.privacy
+      ? "Choose TikTok visibility."
+      : creator && !creator.privacy.includes(post.options.privacy)
+        ? "This TikTok account doesn’t offer the saved visibility."
+        : creator && clip.duration > creator.maxDuration
+          ? "This clip is too long for this TikTok account."
+          : undefined);
+  const canDispatch = hasApprovedExport && !tiktokIssue;
   return (
     <section
       id={post.platform}
@@ -1177,6 +1191,7 @@ function PostPanel({
             action={action}
             creator={creator}
             clip={clip}
+            sharedCaption={sharedCaption}
           />
         ) : (
           <div class="stack">
@@ -1190,7 +1205,7 @@ function PostPanel({
                 ? "Saved description"
                 : "Saved caption"}{" "}
               <textarea rows={2} readonly>
-                {post.caption}
+                {textareaContent(post.caption)}
               </textarea>
             </label>
             {post.options.privacy && (
@@ -1204,13 +1219,13 @@ function PostPanel({
         <div class="stack post-actions">
           {editable && (
             <>
-              <p class="muted">
-                {!hasApprovedExport
-                  ? "An approved export is needed to schedule or publish."
-                  : needsTikTokReview
-                    ? "Choose TikTok visibility and confirm music usage, then save the draft."
-                    : "Schedule and publish use the saved draft."}
-              </p>
+              {!hasApprovedExport || tiktokIssue ? (
+                <p class="muted">
+                  {!hasApprovedExport
+                    ? "Approve the export to schedule or publish."
+                    : tiktokIssue}
+                </p>
+              ) : null}
               <form id={scheduleId} method="post" action={action}>
                 <label class="field">
                   Scheduled time · {timeZone}
@@ -1226,7 +1241,7 @@ function PostPanel({
               <form class="toolbar" method="post" action={action}>
                 <Action
                   form={scheduleId}
-                  value="schedule"
+                  value={tiktok ? "schedule_preview" : "schedule"}
                   primary
                   disabled={!canDispatch}
                 >
@@ -1270,12 +1285,12 @@ function PostPanel({
           )}
         </div>
       </div>
-      <section
-        class="clip-section post-attempts"
-        aria-label={`${platformNames[post.platform]} attempt log`}
-      >
-        <h3>Attempt log</h3>
-        {post.logs.length ? (
+      {!!post.logs.length && (
+        <section
+          class="clip-section post-attempts"
+          aria-label={`${platformNames[post.platform]} attempt log`}
+        >
+          <h3>Attempt log</h3>
           <ul class="queue-mono logs">
             {post.logs.map(({ at, message }, i) => (
               <li key={`${at}-${i}`}>
@@ -1286,10 +1301,8 @@ function PostPanel({
               </li>
             ))}
           </ul>
-        ) : (
-          <p class="muted">No attempts yet.</p>
-        )}
-      </section>
+        </section>
+      )}
     </section>
   );
 }
@@ -1508,7 +1521,7 @@ function ClipMedia({
         canFormat={canFormat}
       />
       <section class="clip-section" aria-labelledby="treatment-heading">
-        <h2 id="treatment-heading">Treatment</h2>
+        <h2 id="treatment-heading">Framing</h2>
         <form
           class="stack treatment-tools"
           method="post"
@@ -1653,11 +1666,24 @@ function ClipMedia({
   );
 }
 
+function TikTokMusicLink() {
+  return (
+    <a
+      href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en"
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      TikTok Music Usage Confirmation
+    </a>
+  );
+}
+
 function PublishConfirmation({
   clip,
   post,
   accountName,
   paused,
+  when,
 }: NonNullable<ClipProps["confirmation"]> & { clip: ClipSummary }) {
   const platform = platformNames[post.platform];
   const caption =
@@ -1672,7 +1698,7 @@ function PublishConfirmation({
     >
       <header class="dialog-header">
         <h2 id="publish-title">
-          Publish {clip.id.slice(0, 8)} to {platform} now?
+          {when ? `Schedule for ${platform}?` : `Publish to ${platform}?`}
         </h2>
       </header>
       <div class="dialog-content stack">
@@ -1683,10 +1709,16 @@ function PublishConfirmation({
           {accountName && ` · ${accountName}`}
           {privacy && ` · ${privacyNames[privacy] ?? privacy}`}
         </p>
+        {when && <p>{when.replace("T", " ")}</p>}
         {paused && (
           <p class="muted">
             Publishing is paused. This adds the post to the queue without
             sending it.
+          </p>
+        )}
+        {post.platform === "tiktok" && (
+          <p>
+            By confirming, you agree to the <TikTokMusicLink /> for this post.
           </p>
         )}
         <form
@@ -1694,8 +1726,15 @@ function PublishConfirmation({
           method="post"
           action={`${uiClipPath(clip.id)}/posts/${post.platform}`}
         >
-          <Action value="publish" primary>
-            Publish
+          {when && <input type="hidden" name="when" value={when} />}
+          {post.platform === "tiktok" && (
+            <>
+              <input type="hidden" name="reviewDraft" value={post.updatedAt} />
+              <input type="hidden" name="reviewRender" value={clip.version} />
+            </>
+          )}
+          <Action value={when ? "schedule" : "publish"} primary>
+            {when ? "Confirm schedule" : "Publish"}
           </Action>
           <a
             class="dialog-action"
@@ -1719,7 +1758,9 @@ export function ClipPage({
   formats,
   formatSource,
   templates,
+  submittedSharedCaption,
   draftError,
+  draftNotice,
   timeZone,
   creator,
   message,
@@ -1803,9 +1844,11 @@ export function ClipPage({
         >
           <SharedDraft
             clip={clip}
-            sharedCaption={sharedCaption}
+            sharedCaption={submittedSharedCaption ?? sharedCaption}
             templates={templates}
             draftError={draftError}
+            draftNotice={draftNotice}
+            platform={selected}
           />
           {orderedPosts.length ? (
             <nav class="clip-tabs" aria-label="Publishing platforms">
@@ -1838,12 +1881,10 @@ export function ClipPage({
               clip={clip}
               timeZone={timeZone}
               creator={creator}
+              sharedCaption={sharedCaption}
               issue={
-                platform === post.platform
-                  ? error
-                  : post.platform === "tiktok"
-                    ? message
-                    : undefined
+                (platform === post.platform ? error : undefined) ??
+                (post.platform === "tiktok" ? message : undefined)
               }
             />
           ))}

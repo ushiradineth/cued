@@ -57,14 +57,16 @@ test("real CLI, HTTP and ffmpeg: ingest, review, re-render and dispatch pinned e
   let renderer: ReturnType<typeof Bun.spawn> | undefined;
   try {
     for (const [url, status] of [
-      ["/", 401],
+      ["/", 303],
       ["/healthz", 200],
     ] as const)
-      expect((await fetch(new URL(url, http.url))).status).toBe(status);
+      expect(
+        (await fetch(new URL(url, http.url), { redirect: "manual" })).status,
+      ).toBe(status);
     const crossSite = await fetch(new URL("/ui/system", http.url), {
       method: "POST",
       headers: {
-        Authorization: `Basic ${btoa(`admin:${config.apiToken}`)}`,
+        Authorization: `Bearer ${config.apiToken}`,
         Origin: "https://elsewhere.invalid",
       },
       body: new URLSearchParams({ action: "pause" }),

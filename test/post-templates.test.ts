@@ -7,7 +7,7 @@ import { loadConfig } from "../src/config";
 import { openDb } from "../src/db/client";
 import { posts, renders } from "../src/db/schema";
 import { addClip, getClip, setReview } from "../src/domain/clips";
-import { getPost, tiktokConsentProof } from "../src/domain/posts";
+import { getPost, Posts, tiktokConsentProof } from "../src/domain/posts";
 import { MediaStore } from "../src/media/store";
 import { createApp } from "../src/web/app";
 
@@ -65,18 +65,16 @@ test("a full post template copies text and reusable options but never carries Ti
     };
     const template = {
       name: "Ranked",
-      caption: "Last round #mytag",
+      caption: "\nLast round\n#mytag",
       clip: source,
-      "youtube.include": "on",
+      "youtube.text": "custom",
       "youtube.title": "The final round",
-      "youtube.override": "on",
       "youtube.caption": "Long description",
       "youtube.privacy": "unlisted",
       "youtube.madeForKids": "on",
-      "instagram.include": "on",
-      "instagram.override": "on",
+      "instagram.text": "custom",
       "instagram.caption": "",
-      "tiktok.include": "on",
+      "tiktok.text": "shared",
       "tiktok.title": "Fallback",
       "tiktok.privacy": preferences.privacy,
       "tiktok.comments": "on",
@@ -130,8 +128,25 @@ test("a full post template copies text and reusable options but never carries Ti
       form(`/ui/clips/${clip}/draft`, {
         action: "apply_template",
         template: name,
+        platform: "tiktok",
       });
-    expect((await apply(target)).status).toBe(303);
+    const applied = await apply(target);
+    expect(applied.status).toBe(303);
+    const location = applied.headers.get("location") ?? "";
+    const page = await app.request(location, { headers });
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    expect(html).toContain('data-platform-target="tiktok" aria-current="true"');
+    expect(html).toContain('role="status">Template applied.');
+    const tiktokPanel = html.match(
+      /<section id="tiktok"[\s\S]*?<\/section>/,
+    )?.[0];
+    expect(tiktokPanel).toMatch(
+      /Shared caption for this post\s*<textarea[^>]*readonly[^>]*>\n\nLast round\n#mytag<\/textarea>/,
+    );
+    expect(tiktokPanel).toContain(
+      '<option value="PUBLIC_TO_EVERYONE" selected="">',
+    );
     expect(getClip(db, target)).toMatchObject({
       sharedCaption: template.caption,
       approvedVersion: 1,
@@ -158,9 +173,9 @@ test("a full post template copies text and reusable options but never carries Ti
       caption: template.caption,
       captionOverride: false,
       title: "Fallback",
-      tiktokPreferences: preferences,
+      tiktokPreferences: null,
     });
-    expect(JSON.parse(tiktok.options)).toEqual({});
+    expect(JSON.parse(tiktok.options)).toEqual(preferences);
     const unable = await json("/api/action", {
       action: "publish",
       ids: [target],
@@ -180,6 +195,15 @@ test("a full post template copies text and reusable options but never carries Ti
     });
     expect(stale.status).toBe(409);
     expect(getPost(db, target, "tiktok")).toEqual(tiktok);
+    db.update(posts)
+      .set({
+        status: "published",
+        renderId: targetRender.id,
+        publishedAt: Date.now(),
+      })
+      .where(eq(posts.id, youtube.id))
+      .run();
+    const published = getPost(db, target, "youtube");
 
     expect((await apply(another)).status).toBe(303);
     expect(getPost(db, another, "instagram")).toMatchObject({
@@ -195,6 +219,10 @@ test("a full post template copies text and reusable options but never carries Ti
           original: template.name,
           name: "Ranked revised",
           caption: "Different",
+          "tiktok.text": "custom",
+          "tiktok.caption": "\nTikTok cut\n#clutch",
+          "tiktok.privacy": "SELF_ONLY",
+          "tiktok.duet": "on",
         })
       ).status,
     ).toBe(303);
@@ -202,16 +230,73 @@ test("a full post template copies text and reusable options but never carries Ti
     expect((await apply(another)).status).toBe(404);
     expect((await apply(another, "Ranked revised")).status).toBe(303);
     expect(getClip(db, another).sharedCaption).toBe("Different");
+    expect(getPost(db, another, "tiktok")).toMatchObject({
+      caption: "\nTikTok cut\n#clutch",
+      captionOverride: true,
+      tiktokPreferences: null,
+    });
+    expect(JSON.parse(getPost(db, another, "tiktok").options)).toEqual({
+      ...preferences,
+      privacy: "SELF_ONLY",
+      duet: true,
+    });
     expect(getPost(db, another, "instagram")).toMatchObject({
       caption: "",
       captionOverride: true,
       options: '{"shareToFeed":false}',
     });
+    expect((await apply(target, "Ranked revised")).status).toBe(303);
+    expect(getPost(db, target, "youtube")).toEqual(published);
+    expect(getPost(db, target, "instagram")).toEqual(pinned);
+    const appliedTikTok = getPost(db, target, "tiktok");
+    const review = await form(`/ui/clips/${target}/posts/tiktok`, {
+      action: "publish_preview",
+    });
+    expect(review.status).toBe(200);
+    const confirmation = await review.text();
+    expect(confirmation).toContain("Publish to TikTok?");
+    expect(confirmation).toContain("Music Usage Confirmation");
+    expect(confirmation).toContain('name="reviewDraft"');
+    expect(getPost(db, target, "tiktok")).toEqual(appliedTikTok);
     expect(
       (await form(library, { action: "delete", original: "Ranked revised" }))
         .status,
     ).toBe(303);
-    expect(getPost(db, target, "tiktok")).toEqual(tiktok);
+    expect(getPost(db, target, "tiktok")).toEqual(appliedTikTok);
+    const scheduler = new Posts(db, {
+      timeZone: config.timeZone,
+      dailyCap: 10,
+      accountId: () => "fixture-tiktok",
+      hasPublicLinks: () => true,
+    });
+    expect(() =>
+      scheduler.schedule([target], ["tiktok"], undefined, {
+        draftVersion: tiktok.updatedAt,
+        renderVersion: 1,
+      }),
+    ).toThrow("draft or export changed");
+    expect(() =>
+      scheduler.schedule([target], ["tiktok"], undefined, {
+        draftVersion: appliedTikTok.updatedAt,
+        renderVersion: 2,
+      }),
+    ).toThrow("draft or export changed");
+    expect(getPost(db, target, "tiktok")).toEqual(appliedTikTok);
+    scheduler.schedule([target], ["tiktok"], undefined, {
+      draftVersion: appliedTikTok.updatedAt,
+      renderVersion: 1,
+    });
+    const queued = getPost(db, target, "tiktok");
+    expect(queued).toMatchObject({
+      status: "queued",
+      renderId: targetRender.id,
+    });
+    expect(JSON.parse(queued.options)).toEqual({
+      ...preferences,
+      privacy: "SELF_ONLY",
+      duet: true,
+      consent: true,
+    });
   } finally {
     db.$client.close();
     await rm(data, { recursive: true, force: true });

@@ -23,7 +23,11 @@ test("the private libraries create presets while clips only apply them", async (
   const headers = { Authorization: `Bearer ${config.apiToken}` };
   try {
     for (const path of ["/templates", "/formats"]) {
-      expect((await app.request(path)).status).toBe(401);
+      const anonymous = await app.request(path);
+      expect(anonymous.status).toBe(303);
+      expect(anonymous.headers.get("location")).toBe(
+        `/signin?returnTo=${encodeURIComponent(path)}`,
+      );
       expect((await app.request(path, { headers })).status).toBe(200);
     }
     const save = await app.request("/ui/templates", {
@@ -33,7 +37,7 @@ test("the private libraries create presets while clips only apply them", async (
         action: "save",
         name: "Ranked clips",
         caption: "Shared #ranked",
-        "youtube.include": "on",
+        "youtube.text": "shared",
         "youtube.title": "The final round",
         "youtube.privacy": "unlisted",
       }),

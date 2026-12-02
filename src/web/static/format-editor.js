@@ -6,6 +6,9 @@ import {
 
 const clamp = (value, min = 0, max = units) =>
   Math.round(Math.min(max, Math.max(min, value)));
+const defaultHint =
+  "Draw on the source, then drag a box to move it or a corner to resize it.";
+const cropName = { gameplay: "Gameplay", overlay: "Kill feed" };
 const geometryRect = (element, rect, size) => {
   for (const [property, value, extent] of [
     ["left", rect.x, size.width],
@@ -14,7 +17,24 @@ const geometryRect = (element, rect, size) => {
     ["height", rect.height, size.height],
   ])
     element.style[property] = `${(value * 100) / extent}%`;
+  element.style.setProperty(
+    "--crop-bottom-gap",
+    `${100 - ((rect.y + rect.height) * 100) / size.height}cqh`,
+  );
 };
+function addCropHandles(box, layer) {
+  const body = document.createElement("i");
+  body.className = "format-crop-body";
+  const label = document.createElement("i");
+  label.className = "format-crop-label";
+  label.textContent = cropName[layer];
+  box.append(body, label);
+  for (const corner of ["nw", "ne", "sw", "se"]) {
+    const handle = document.createElement("i");
+    handle.dataset.cropHandle = corner;
+    box.append(handle);
+  }
+}
 const hit = (point, rect) =>
   point.x >= rect.x &&
   point.x <= rect.x + rect.width &&
@@ -35,6 +55,8 @@ export function mountFormatEditor(form, media, changed = () => {}) {
   const sourceBox = media.querySelector("[data-format-source]");
   const gameplayBox = sourceBox.querySelector('[data-format-box="gameplay"]');
   const feedBox = sourceBox.querySelector('[data-format-box="overlay"]');
+  addCropHandles(gameplayBox, "gameplay");
+  addCropHandles(feedBox, "overlay");
   const source = media.querySelector("[data-source-video]");
   const poster = media.querySelector("[data-preview-image]");
   const framePreview = media.querySelector("[data-vertical-preview]");
@@ -218,6 +240,8 @@ export function mountFormatEditor(form, media, changed = () => {}) {
         geometry?.source ?? { width: units, height: units },
       );
     tools.querySelector("[data-overlay-actions]").hidden = !layout.overlay;
+    tools.querySelector('[data-crop-coordinates="overlay"]').hidden =
+      !layout.overlay;
     if (active && saveTreatment) saveTreatment.disabled = !geometry;
     buttons();
     preview();
@@ -225,16 +249,17 @@ export function mountFormatEditor(form, media, changed = () => {}) {
   }
 
   function stopDrawing() {
+    if (!drawing) return;
     drawing = null;
     sourceBox.removeAttribute("data-drawing");
-    hint.textContent =
-      "Drag the gameplay up or down. Drag the kill feed or its bottom-right corner to move or resize it.";
+    hint.textContent = defaultHint;
     for (const button of drawButtons)
       button.setAttribute("aria-pressed", "false");
   }
   function redrawTools() {
     canvas.toggleAttribute("data-adjusting", isAdjusting());
-    if (!isAdjusting()) stopDrawing();
+    sourceBox.toggleAttribute("data-adjusting", isAdjusting());
+    if (!isAdjusting()) cancelGesture();
     paint();
   }
   adjustments?.addEventListener("toggle", redrawTools);
@@ -243,19 +268,21 @@ export function mountFormatEditor(form, media, changed = () => {}) {
   for (const button of drawButtons)
     button.addEventListener("click", () => {
       const layer = button.dataset.drawCrop;
-      if (drawing === layer) return stopDrawing();
-      stopDrawing();
+      const wasDrawing = drawing === layer;
+      cancelGesture();
+      if (wasDrawing) return;
       showExport = false;
       drawing = layer;
       sourceBox.setAttribute("data-drawing", "");
       button.setAttribute("aria-pressed", "true");
-      hint.textContent = `Draw a box on the source for ${layer === "gameplay" ? "gameplay" : "the kill feed"}. Press Esc to cancel.`;
+      hint.textContent = `Drag on the source to draw: ${cropName[layer]}. Press Esc or tap the same button to cancel.`;
       sourceBox.scrollIntoView({ block: "nearest" });
       preview();
     });
   function start(event, element, info) {
     drag = {
       pointer: event.pointerId,
+      element,
       before: structuredClone(layout),
       ...info,
     };
@@ -265,28 +292,76 @@ export function mountFormatEditor(form, media, changed = () => {}) {
   const sourcePoint = (event) =>
     point(event, sourceBox, { width: units, height: units });
   sourceBox.addEventListener("pointerdown", (event) => {
-    if (drawing && event.isPrimary && event.button === 0)
-      start(event, sourceBox, { type: "crop", start: sourcePoint(event) });
+    if (!isAdjusting() || drag || !event.isPrimary || event.button !== 0)
+      return;
+    const box = event.target.closest("[data-format-box]");
+    const layer = drawing ?? box?.dataset.formatBox;
+    if (!layer || (!drawing && !layout[layer])) return;
+    showExport = false;
+    const corner = event.target.dataset.cropHandle;
+    start(event, sourceBox, {
+      type: drawing ? "draw" : corner ? "resize-crop" : "move-crop",
+      layer,
+      corner,
+      start: sourcePoint(event),
+    });
+    sourceBox.dataset.dragging = drag.type;
+    preview();
   });
-  sourceBox.addEventListener("pointermove", (event) => {
-    if (drag?.type !== "crop" || drag.pointer !== event.pointerId) return;
+  function updateCrop(event) {
+    if (drag?.element !== sourceBox || drag.pointer !== event.pointerId) return;
     const p = sourcePoint(event);
-    const x = clamp(Math.min(drag.start.x, p.x)),
-      y = clamp(Math.min(drag.start.y, p.y));
-    const width = clamp(Math.max(drag.start.x, p.x)) - x,
-      height = clamp(Math.max(drag.start.y, p.y)) - y;
-    if (width < 50 || height < 50) return;
-    const crop = { x, y, width, height };
-    if (drawing === "gameplay") layout.gameplay.crop = crop;
-    else
+    const { before, layer, start, type, corner } = drag;
+    const previous = before[layer]?.crop;
+    const dx = p.x - start.x;
+    const dy = p.y - start.y;
+    let crop;
+    if (type === "draw") {
+      const x = clamp(Math.min(start.x, p.x));
+      const y = clamp(Math.min(start.y, p.y));
+      const width = clamp(Math.max(start.x, p.x)) - x;
+      const height = clamp(Math.max(start.y, p.y)) - y;
+      crop = width >= 50 && height >= 50 ? { x, y, width, height } : previous;
+    } else if (type === "move-crop") {
+      crop = {
+        ...previous,
+        x: clamp(previous.x + dx, 0, units - previous.width),
+        y: clamp(previous.y + dy, 0, units - previous.height),
+      };
+    } else {
+      const { x, y, width, height } = previous;
+      const right = x + width;
+      const bottom = y + height;
+      const west = corner.endsWith("w");
+      const north = corner.startsWith("n");
+      const left = west ? clamp(x + dx, 0, right - 1) : x;
+      const top = north ? clamp(y + dy, 0, bottom - 1) : y;
+      crop = {
+        x: left,
+        y: top,
+        width: (west ? right : clamp(right + dx, x + 1)) - left,
+        height: (north ? bottom : clamp(bottom + dy, y + 1)) - top,
+      };
+    }
+    if (layer === "gameplay") layout.gameplay.crop = crop;
+    else if (crop)
       layout.overlay = {
         ...(layout.overlay ?? { x: 5000, y: 1000, width: 7000 }),
         crop,
       };
-    apply();
-  });
+    else layout.overlay = null;
+    apply({ notify: false });
+  }
+  sourceBox.addEventListener("pointermove", updateCrop);
   canvas.addEventListener("pointerdown", (event) => {
-    if (!geometry || !isAdjusting() || !event.isPrimary || event.button !== 0)
+    if (
+      drag ||
+      drawing ||
+      !geometry ||
+      !isAdjusting() ||
+      !event.isPrimary ||
+      event.button !== 0
+    )
       return;
     const p = point(event, canvas, verticalSize);
     const feed = geometry.overlay?.output;
@@ -310,9 +385,8 @@ export function mountFormatEditor(form, media, changed = () => {}) {
       });
     }
   });
-  canvas.addEventListener("pointermove", (event) => {
-    if (!drag || drag.type === "crop" || drag.pointer !== event.pointerId)
-      return;
+  function updateOutput(event) {
+    if (drag?.element !== canvas || drag.pointer !== event.pointerId) return;
     const p = point(event, canvas, verticalSize);
     const { output } = drag,
       dx = p.x - drag.start.x,
@@ -333,32 +407,53 @@ export function mountFormatEditor(form, media, changed = () => {}) {
       );
       layout.overlay.y = clamp(y);
     }
-    apply();
-  });
+    apply({ notify: false });
+  }
+  canvas.addEventListener("pointermove", updateOutput);
+  function finishGesture() {
+    drag = null;
+    sourceBox.removeAttribute("data-dragging");
+    stopDrawing();
+  }
+  function cancelGesture() {
+    const previous = drag;
+    finishGesture();
+    if (previous) {
+      if (previous.element.hasPointerCapture(previous.pointer))
+        previous.element.releasePointerCapture(previous.pointer);
+      layout = previous.before;
+      apply({ notify: false });
+    }
+  }
   for (const element of [sourceBox, canvas]) {
     element.addEventListener("pointerup", (event) => {
-      if (drag?.pointer !== event.pointerId) return;
-      drag = null;
-      stopDrawing();
+      if (drag?.element !== element || drag.pointer !== event.pointerId) return;
+      if (element === sourceBox) updateCrop(event);
+      const edited = JSON.stringify(drag.before) !== layoutInput.value;
+      finishGesture();
+      if (edited) changed();
+    });
+    element.addEventListener("pointercancel", (event) => {
+      if (drag?.element === element && drag.pointer === event.pointerId)
+        cancelGesture();
     });
     element.addEventListener("lostpointercapture", (event) => {
-      if (drag?.pointer !== event.pointerId) return;
-      layout = drag.before;
-      drag = null;
-      stopDrawing();
-      apply();
+      if (
+        drag?.element === element &&
+        drag.pointer === event.pointerId &&
+        !element.hasPointerCapture(event.pointerId)
+      )
+        cancelGesture();
     });
   }
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || (!drawing && !drag)) return;
-    if (drag) layout = drag.before;
-    drag = null;
-    stopDrawing();
-    apply();
+    cancelGesture();
   });
 
   for (const input of fields)
     input.addEventListener("change", () => {
+      cancelGesture();
       if (!Number.isFinite(input.valueAsNumber)) return apply();
       const [layer, key, axis] = input.dataset.formatPosition.split(".");
       const value = input.valueAsNumber * 100;
@@ -378,31 +473,33 @@ export function mountFormatEditor(form, media, changed = () => {}) {
       apply();
     });
   tools.querySelector("[data-center-feed]").addEventListener("click", () => {
+    cancelGesture();
     layout.overlay.x = 5000;
     showExport = false;
     apply();
   });
   tools.querySelector("[data-remove-feed]").addEventListener("click", () => {
+    cancelGesture();
     layout.overlay = null;
     showExport = false;
     apply();
   });
   exportButton?.addEventListener("click", () => {
+    cancelGesture();
     showExport = !showExport;
     if (showExport) {
-      stopDrawing();
       source?.pause();
     }
     preview();
   });
 
   select.addEventListener("change", () => {
+    cancelGesture();
     const option = select.selectedOptions[0];
     if (option.dataset.layout) layout = JSON.parse(option.dataset.layout);
     else if (option.value || name) layout = initial();
     if (name) name.value = isSaved() ? option.textContent : "";
     announce(status);
-    stopDrawing();
     showExport = false;
     apply();
   });
@@ -491,10 +588,10 @@ export function mountFormatEditor(form, media, changed = () => {}) {
   poster?.addEventListener("load", paint);
   form.addEventListener("reset", () =>
     setTimeout(() => {
+      cancelGesture();
       layout = initial();
       if (name)
         name.value = isSaved() ? select.selectedOptions[0].textContent : "";
-      stopDrawing();
       showExport = false;
       apply();
     }, 0),
@@ -505,9 +602,9 @@ export function mountFormatEditor(form, media, changed = () => {}) {
   return {
     setActive(value) {
       if (value === active) return;
+      cancelGesture();
       active = value;
       tools.hidden = !active;
-      stopDrawing();
       if (active) apply({ notify: false });
       else {
         canvas.hidden = true;

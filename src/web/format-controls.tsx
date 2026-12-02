@@ -20,47 +20,60 @@ export function FormatControls({
   const deleted = source && !choices.some(({ id }) => id === source.id);
   const tools = (
     <div class="stack format-adjustments">
-      <div class="toolbar">
-        <button type="button" data-draw-crop="gameplay" aria-pressed="false">
-          Draw gameplay crop
-        </button>
-        <button type="button" data-draw-crop="overlay" aria-pressed="false">
-          Draw kill feed
-        </button>
-      </div>
-      <p class="muted" data-format-hint="">
-        Drag the gameplay up or down. Drag the kill feed or its bottom-right
-        corner to move or resize it.
-      </p>
-      <div class="format-fields">
-        <Position field="gameplay.y" label="Gameplay vertical (%)" />
-        <Position field="overlay.x" label="Feed horizontal (%)" />
-        <Position field="overlay.y" label="Feed vertical (%)" />
-        <Position field="overlay.width" label="Feed width (%)" min={1} />
-      </div>
-      <div class="toolbar" data-overlay-actions="" hidden>
-        <button type="button" data-center-feed="">
-          Center feed horizontally
-        </button>
-        <button type="button" data-remove-feed="">
-          Remove feed
-        </button>
-      </div>
-      <details>
-        <summary>Source crop coordinates (%)</summary>
-        <div class="format-fields">
-          {(["gameplay", "overlay"] as const).flatMap((layer) =>
-            (["x", "y", "width", "height"] as const).map((axis) => (
-              <Position
-                key={`${layer}.${axis}`}
-                field={`${layer}.crop.${axis}`}
-                label={`${layer === "gameplay" ? "Gameplay" : "Feed"} crop ${axis}`}
-                min={axis === "width" || axis === "height" ? 0.01 : 0}
-              />
-            )),
-          )}
+      <div class="stack format-control-group">
+        <h3>Source crops</h3>
+        <div class="toolbar">
+          <button type="button" data-draw-crop="gameplay" aria-pressed="false">
+            Draw gameplay crop
+          </button>
+          <button type="button" data-draw-crop="overlay" aria-pressed="false">
+            Draw kill feed
+          </button>
         </div>
-      </details>
+        <p class="muted" role="status" data-format-hint="">
+          Draw on the source, then drag a box to move it or a corner to resize
+          it.
+        </p>
+        <details>
+          <summary>Source crop coordinates (%)</summary>
+          {(["gameplay", "overlay"] as const).map((layer) => (
+            <fieldset class="format-coordinates" data-crop-coordinates={layer}>
+              <legend>{layer === "gameplay" ? "Gameplay" : "Kill feed"}</legend>
+              <div class="format-fields">
+                {(["x", "y", "width", "height"] as const).map((axis) => (
+                  <Position
+                    key={axis}
+                    field={`${layer}.crop.${axis}`}
+                    label={
+                      { x: "Left", y: "Top", width: "Width", height: "Height" }[
+                        axis
+                      ]
+                    }
+                    min={axis === "width" || axis === "height" ? 0.01 : 0}
+                  />
+                ))}
+              </div>
+            </fieldset>
+          ))}
+        </details>
+      </div>
+      <div class="stack format-control-group">
+        <h3>Vertical layout</h3>
+        <div class="format-fields">
+          <Position field="gameplay.y" label="Gameplay vertical (%)" />
+          <Position field="overlay.x" label="Feed horizontal (%)" />
+          <Position field="overlay.y" label="Feed vertical (%)" />
+          <Position field="overlay.width" label="Feed width (%)" min={1} />
+        </div>
+        <div class="toolbar" data-overlay-actions="" hidden>
+          <button type="button" data-center-feed="">
+            Center feed
+          </button>
+          <button type="button" data-remove-feed="">
+            Remove feed
+          </button>
+        </div>
+      </div>
     </div>
   );
   return (
@@ -137,14 +150,19 @@ export function FormatControls({
         </details>
       )}
       {library && (
-        <div class="stack format-library">
+        <div class="stack format-library format-control-group">
+          <h3>Save format</h3>
           <label class="field">
             Format name
             <input type="text" maxlength={64} data-format-name="" />
           </label>
           <div class="toolbar">
-            <button type="button" data-format-action="save">
-              Save as format
+            <button
+              type="button"
+              class="primary-action"
+              data-format-action="save"
+            >
+              Save as new
             </button>
             <button type="button" data-format-action="update" disabled>
               Update saved format

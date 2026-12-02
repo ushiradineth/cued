@@ -17,16 +17,16 @@ export function FormatsPage({
 }) {
   return (
     <Layout page="Formats">
-      <div class="library-page">
+      <div class="library-page formats-page">
         <header class="stack library-heading">
+          <h1>Video formats</h1>
+          <p class="muted">
+            Save reusable layouts for vertical clips. Editing a format doesn’t
+            change existing clips.
+          </p>
           {reference && (
             <a href={`/clips/${reference.clip.id}`}>Back to reference clip</a>
           )}
-          <h1>Video formats</h1>
-          <p class="muted">
-            Save reusable gameplay crops and kill-feed layouts. Changes here
-            don’t affect existing clips.
-          </p>
         </header>
         {reference ? (
           <>
@@ -57,7 +57,8 @@ export function FormatsPage({
               data-width={reference.clip.width}
               data-height={reference.clip.height}
             >
-              <div class="stack">
+              <div class="stack format-preview-panel">
+                <h2>Preview</h2>
                 <ClipPreview
                   clip={reference.clip}
                   frames={reference.frames}
@@ -72,6 +73,7 @@ export function FormatsPage({
                 data-format-library=""
                 data-explicit-save=""
               >
+                <h2>Format editor</h2>
                 <FormatControls
                   library={`/ui/formats/${reference.clip.id}`}
                   choices={formats}

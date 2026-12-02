@@ -1,0 +1,111 @@
+.worker-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  white-space: nowrap;
+}
+
+.worker-indicator-dot {
+  inline-size: 0.6em;
+  block-size: 0.6em;
+  border-radius: 50%;
+  background: var(--edge);
+}
+
+.worker-indicator[data-worker-state="online"] .worker-indicator-dot {
+  background: var(--good);
+}
+
+.worker-indicator:is([data-worker-state="stale"], [data-worker-state="unknown"])
+  .worker-indicator-dot {
+  background: var(--warn);
+  background: light-dark(#a24d14, #f2a364);
+}
+
+.worker-indicator[data-worker-state="error"] .worker-indicator-dot {
+  background: var(--error);
+}
+
+.system-settings {
+  max-inline-size: 72rem;
+  margin-inline: auto;
+  padding-block: 1rem 2rem;
+}
+
+.system-settings h1 {
+  font-size: 1.25rem;
+  margin-block-end: 0;
+}
+
+.system-settings .system-section h2 {
+  font-size: 1rem;
+  margin-block-end: 0.65rem;
+}
+
+.system-accounts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 0.75rem;
+}
+
+.system-account {
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.system-account-heading,
+.system-worker-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+  margin-block-end: 0.35rem;
+}
+
+.system-account > p + p,
+.system-account-details {
+  margin-block-start: 0.35rem;
+}
+
+.system-account-details summary {
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.system-account-details p {
+  margin-block-start: 0.35rem;
+}
+
+.system-settings .system-table {
+  min-inline-size: 0;
+  table-layout: auto;
+}
+
+.system-settings .system-table-wrap + .system-table-wrap {
+  margin-block-start: 0.75rem;
+}
+
+.system-settings .system-worker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+}
+
+.system-settings .system-fields dd {
+  border: 0;
+  padding: 0;
+}
+
+.system-settings .storage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  margin-block-start: 0.75rem;
+}
+.system-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}

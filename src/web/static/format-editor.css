@@ -1,0 +1,277 @@
+.formats-page {
+  padding: clamp(1rem, 2.5vw, 1.75rem);
+}
+
+.formats-page .library-heading {
+  gap: 0.4rem;
+  margin-block-end: 1rem;
+}
+
+.formats-page h1 {
+  font-size: 1.4rem;
+}
+
+.formats-page .library-reference {
+  align-items: end;
+  gap: 0.5rem;
+  margin-block-end: 1rem;
+}
+
+.formats-page .library-reference .field {
+  flex: 0 1 24rem;
+  min-inline-size: 0;
+}
+
+.formats-page .format-workspace {
+  grid-template-columns: minmax(0, 1fr) minmax(18rem, 22rem);
+  gap: 0.85rem;
+}
+
+.formats-page :is(.format-preview-panel, .library-editor) {
+  gap: 0.85rem;
+  padding: clamp(0.65rem, 1.6vw, 1rem);
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+  min-inline-size: 0;
+}
+
+.formats-page :is(.format-preview-panel, .library-editor) h2 {
+  margin-block-end: 0;
+  font-size: 1rem;
+}
+
+.formats-page .clip-players {
+  grid-template-columns: minmax(0, 1fr) min(30%, 12rem);
+  gap: 0.65rem;
+  margin-block-end: 0;
+}
+
+.formats-page :is(.clip-source-picture, .clip-vertical-picture) {
+  inline-size: 100%;
+  border-radius: 0.3rem;
+}
+
+.formats-page .format-tools {
+  gap: 0.65rem;
+}
+
+.compact-page .formats-page :is(button:not(.frame), select, input) {
+  border-radius: 0.35rem;
+}
+
+.format-control-group {
+  gap: 0.55rem;
+  border-block-start: 1px solid var(--line);
+  padding-block-start: 0.75rem;
+}
+
+.format-control-group h3 {
+  margin-block-end: 0;
+  font-size: 0.92rem;
+}
+
+.format-control-group .toolbar {
+  gap: 0.35rem;
+}
+
+.format-control-group .format-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+.format-control-group .format-fields input {
+  min-inline-size: 0;
+  inline-size: 100%;
+}
+
+.format-adjust[open] .format-adjustments {
+  margin-block-start: 0.65rem;
+}
+
+.format-coordinates {
+  border: 0;
+  margin: 0.65rem 0 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+
+.format-coordinates legend {
+  padding: 0;
+  margin-block-end: 0.35rem;
+  font-weight: 650;
+}
+
+.format-coordinates .format-fields {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.format-tools [data-draw-crop="gameplay"] {
+  --draw-color: #98ddff;
+}
+
+.format-tools [data-draw-crop="overlay"] {
+  --draw-color: #ffdd8d;
+}
+
+.format-tools [data-draw-crop]::before {
+  content: "";
+  display: inline-block;
+  inline-size: 0.55em;
+  block-size: 0.55em;
+  margin-inline-end: 0.45em;
+  border: 1px solid #101113;
+  border-radius: 50%;
+  background: var(--draw-color);
+  vertical-align: 0.05em;
+}
+
+.compact-page .format-tools [data-draw-crop][aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+
+.format-source {
+  container-type: size;
+  user-select: none;
+}
+
+.format-source[data-drawing] {
+  outline-color: #fff;
+}
+
+.format-source [data-format-box] {
+  --crop-color: #98ddff;
+  border-color: var(--crop-color);
+  box-shadow:
+    0 0 0 1px #101113,
+    inset 0 0 0 1px #101113;
+}
+
+.format-source [data-format-box="overlay"] {
+  --crop-color: #ffdd8d;
+  border-color: var(--crop-color);
+}
+
+.format-source i {
+  display: none;
+}
+
+.format-source[data-adjusting] i {
+  display: block;
+  position: absolute;
+}
+
+.format-source[data-adjusting]:not([data-drawing]) i {
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.format-crop-body {
+  /* Let native player controls receive input near the source's bottom edge. */
+  inset: 0 0 max(0px, calc(3rem - var(--crop-bottom-gap))) 0;
+  cursor: grab;
+  z-index: 1;
+}
+
+.format-crop-label {
+  inset: 0 auto auto 17px;
+  padding: 0.1rem 0.3rem;
+  background: #101113;
+  color: var(--crop-color);
+  font:
+    650 0.68rem/1.35 system-ui,
+    sans-serif;
+  white-space: nowrap;
+  border-radius: 0.2rem;
+  cursor: grab;
+  z-index: 2;
+}
+
+[data-format-box="overlay"] .format-crop-label {
+  inset: 0 17px auto auto;
+}
+
+.format-source [data-crop-handle] {
+  display: none;
+}
+
+.format-source[data-adjusting]:not([data-drawing]) [data-crop-handle] {
+  --handle-size: 22px;
+  --handle-offset: calc(2px - var(--handle-size) / 2);
+  inline-size: var(--handle-size);
+  block-size: var(--handle-size);
+  display: grid;
+  place-items: center;
+  z-index: 3;
+}
+
+[data-crop-handle]::before {
+  content: "";
+  inline-size: 8px;
+  block-size: 8px;
+  border: 1px solid #101113;
+  border-radius: 2px;
+  background: var(--crop-color);
+}
+
+[data-crop-handle="nw"] {
+  top: var(--handle-offset);
+  left: var(--handle-offset);
+  cursor: nwse-resize;
+}
+
+[data-crop-handle="ne"] {
+  top: var(--handle-offset);
+  right: var(--handle-offset);
+  cursor: nesw-resize;
+}
+
+[data-crop-handle="sw"] {
+  bottom: var(--handle-offset);
+  left: var(--handle-offset);
+  cursor: nesw-resize;
+}
+
+[data-crop-handle="se"] {
+  bottom: var(--handle-offset);
+  right: var(--handle-offset);
+  cursor: nwse-resize;
+}
+
+.format-source[data-dragging="move-crop"]
+  :is(.format-crop-body, .format-crop-label) {
+  cursor: grabbing;
+}
+
+@media (max-width: 54rem) {
+  .formats-page .format-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 32rem) {
+  .formats-page .library-reference {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .formats-page .clip-players {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .formats-page .clip-vertical-picture {
+    inline-size: min(100%, 7rem);
+  }
+}
+
+@media (pointer: coarse) {
+  .format-tools [data-draw-crop] {
+    min-block-size: 2.75rem;
+  }
+
+  .format-source[data-adjusting]:not([data-drawing]) [data-crop-handle] {
+    --handle-size: 27px;
+  }
+}

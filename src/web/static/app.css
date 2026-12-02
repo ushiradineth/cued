@@ -946,15 +946,61 @@ kbd {
   min-inline-size: 0;
   flex: 0 1 25rem;
 }
-.template-platform {
+.template-platforms {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 0.55rem;
+}
+.template-platform + .template-platform {
   border-block-start: 1px solid var(--line);
 }
 .template-platform summary {
-  padding-block: 0.45rem;
+  padding: 0.6rem 0.75rem;
   cursor: pointer;
 }
+.template-platform summary:hover {
+  background: var(--hover);
+}
+.template-platform summary > .muted {
+  margin-inline-start: 0.55rem;
+  font-weight: 400;
+}
 .template-platform[open] > div {
-  padding: 0.15rem 0 0.65rem;
+  padding: 0.25rem 0.75rem 0.75rem;
+}
+.template-form {
+  gap: 0.85rem;
+}
+.template-platform-options {
+  align-items: center;
+}
+.template-platform-options .field {
+  min-inline-size: 8rem;
+}
+.template-interactions {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.template-interactions legend {
+  color: var(--muted);
+  margin-block-end: 0.3rem;
+}
+.template-actions {
+  justify-content: space-between;
+}
+.post-disclosure {
+  color: var(--muted);
+}
+.post-disclosure summary {
+  cursor: pointer;
+}
+.post-disclosure[open] > :not(summary) {
+  margin-block-start: 0.45rem;
+}
+.template-list a,
+.template-library .library-list a {
+  border-radius: 0.35rem;
 }
 .format-workspace .format-tools {
   padding-block-start: 0;
@@ -970,10 +1016,6 @@ kbd {
   .compact-page .site-header nav {
     column-gap: 0.85rem;
   }
-}
-.tiktok-template-preferences {
-  border-inline-start: 2px solid var(--line);
-  padding-inline-start: 0.7rem;
 }
 :is(.clip-workspace, .library-page) .field {
   gap: 0.38rem;
