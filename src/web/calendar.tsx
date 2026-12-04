@@ -7,6 +7,7 @@ import {
   type CalendarDay,
   type CalendarPeriod,
 } from "./calendar-model";
+import { PageHeading } from "./shell";
 import {
   Action,
   Layout,
@@ -90,7 +91,17 @@ function AutofillPanel({
             />
           </label>
           <label class="field">
-            Stagger between platforms
+            Start{" "}
+            <input
+              type="date"
+              name="date"
+              min={period.today}
+              value={values?.date ?? date}
+              required
+            />
+          </label>
+          <label class="field">
+            Platform stagger
             <span class="calendar-stagger">
               <input
                 name="stagger"
@@ -118,16 +129,6 @@ function AutofillPanel({
               </label>
             ))}
           </fieldset>
-          <label class="field">
-            Start{" "}
-            <input
-              type="date"
-              name="date"
-              min={period.today}
-              value={values?.date ?? date}
-              required
-            />
-          </label>
           {values?.error && (
             <p class="form-error" role="alert">
               {values.error}
@@ -163,7 +164,9 @@ function Unscheduled({ clips }: { clips: ReturnType<Posts["unscheduled"]> }) {
       aria-labelledby="unscheduled-heading"
       tabIndex={0}
     >
-      <h2 id="unscheduled-heading">Unscheduled · {clips.length}</h2>
+      <h2 id="unscheduled-heading">
+        Unscheduled <span class="queue-mono muted">{clips.length}</span>
+      </h2>
       {clips.length ? (
         <ul>
           {clips.map(({ id, name, platforms }) => (
@@ -175,14 +178,12 @@ function Unscheduled({ clips }: { clips: ReturnType<Posts["unscheduled"]> }) {
                 data-calendar-name={name}
                 data-calendar-platforms={platforms.join(" ")}
               >
-                <span class="queue-mono" title={id}>
-                  <span aria-hidden="true">⠿ </span>
-                  {id.slice(0, 8)}
-                </span>
                 <span class="calendar-clip-name" title={name}>
                   {name}
                 </span>
-                <span class="calendar-approved">approved</span>
+                <span class="queue-mono muted">
+                  {platforms.map((platform) => initials[platform]).join(" · ")}
+                </span>
               </a>
             </li>
           ))}
@@ -214,9 +215,12 @@ function CalendarEntry({
       data-calendar-name={item.name}
       data-calendar-when={`${item.date}T${item.localTime}`}
     >
-      {view === "month"
-        ? `${item.localTime} ${initials[item.platform]}`
-        : `${view === "week" ? `${item.clipId.slice(0, 8)} ` : ""}${initials[item.platform]}${item.localTime.endsWith(":00") ? "" : ` ${item.localTime}`}`}
+      {view === "week" && <span class="calendar-clip-name">{item.name}</span>}
+      <span class="calendar-entry-meta">
+        {view === "month"
+          ? `${item.localTime} ${initials[item.platform]}`
+          : `${initials[item.platform]}${item.localTime.endsWith(":00") ? "" : ` ${item.localTime}`}`}
+      </span>
     </a>
   );
 }
@@ -240,9 +244,14 @@ function HourEntries({ items }: { items: Entry[] }) {
         key={id}
         data-state={groupState(entries)}
       >
-        {entries.map((item) => (
-          <CalendarEntry key={item.id} item={item} view="hour-group" />
-        ))}
+        <span class="calendar-clip-name" title={entries[0].name}>
+          {entries[0].name}
+        </span>
+        <div class="calendar-entry-platforms">
+          {entries.map((item) => (
+            <CalendarEntry key={item.id} item={item} view="hour-group" />
+          ))}
+        </div>
       </div>
     ),
   );
@@ -306,8 +315,13 @@ function MonthGrid({
   month: string;
   today: string;
 }) {
+  const weeks = days.length / 7;
   return (
-    <table class="calendar-grid calendar-month" aria-label="Month schedule">
+    <table
+      class="calendar-grid calendar-month"
+      aria-label="Month schedule"
+      style={{ "--calendar-week-count": String(weeks) }}
+    >
       <thead>
         <tr>
           {days.slice(0, 7).map(({ date }) => (
@@ -318,7 +332,7 @@ function MonthGrid({
         </tr>
       </thead>
       <tbody>
-        {Array.from({ length: days.length / 7 }, (_, row) => (
+        {Array.from({ length: weeks }, (_, row) => (
           <tr key={row}>
             {days.slice(row * 7, (row + 1) * 7).map(({ date, items }) => (
               <td
@@ -341,10 +355,14 @@ function MonthGrid({
                       class="month-clip"
                       data-state={groupState(group)}
                     >
-                      <a href={clipPath(clip)} title={group[0].name}>
-                        {clip.slice(0, 8)}
+                      <a
+                        class="calendar-clip-name"
+                        href={clipPath(clip)}
+                        title={group[0].name}
+                      >
+                        {group[0].name}
                       </a>
-                      <div>
+                      <div class="calendar-entry-platforms">
                         {group.map((item) => (
                           <CalendarEntry
                             key={item.id}
@@ -419,7 +437,7 @@ function EntryDialog({
         >
           Move
         </button>
-        <a data-entry-clip="" href="/">
+        <a class="button" data-entry-clip="" href="/">
           Open clip
         </a>
         <form method="dialog">
@@ -455,41 +473,45 @@ export function Calendar({
       : `${dayNumber.format(dateAt(start))}${start.slice(0, 4) === last.slice(0, 4) ? "" : ` ${start.slice(0, 4)}`} – ${dayNumber.format(dateAt(last))} ${last.slice(0, 4)}`;
   return (
     <Layout page="Calendar" status={<OperatorStatus {...health} />}>
-      <h1 class="sr-only">Calendar</h1>
-      <div class="calendar-toolbar">
-        <nav class="queue-mono" aria-label="Calendar dates">
-          <a href={period.previous} aria-label={`Previous ${mode}`}>
+      <PageHeading title="Calendar" meta={`${label} · ${timeZone}`}>
+        <nav class="toolbar calendar-controls" aria-label="Calendar dates">
+          <a
+            class="button"
+            href={period.previous}
+            aria-label={`Previous ${mode}`}
+          >
             ←
           </a>
-          <a href={period.current}>Today</a>
-          <a href={period.next} aria-label={`Next ${mode}`}>
+          <a class="button" href={period.current}>
+            Today
+          </a>
+          <a class="button" href={period.next} aria-label={`Next ${mode}`}>
             →
           </a>
-          <span>{label}</span>
         </nav>
-        <nav aria-label="Calendar view">
+        <nav class="toolbar calendar-controls" aria-label="Calendar view">
           <a
+            class="button"
             href={period.weekLink}
             aria-current={mode === "week" ? "page" : undefined}
           >
             Week
           </a>
-          <span aria-hidden="true">|</span>
           <a
+            class="button"
             href={period.monthLink}
             aria-current={mode === "month" ? "page" : undefined}
           >
             Month
           </a>
         </nav>
-      </div>
+      </PageHeading>
       {error && (
         <p class="form-error calendar-error" role="alert">
           {error}
         </p>
       )}
       <div class="calendar-workspace">
-        <Unscheduled clips={clips} />
         <section
           class="calendar-schedule"
           aria-label={`${mode === "week" ? "Weekly" : "Monthly"} schedule (${timeZone})`}
@@ -506,16 +528,17 @@ export function Calendar({
               <MonthGrid days={days} today={today} month={period.month} />
             )}
           </div>
-          {mode === "week" && (
-            <p class="muted calendar-hint">
-              {timeZone} · Drag queued posts to reschedule. Select a clip or
-              post to edit its time.
-            </p>
-          )}
         </section>
-        {mode === "week" && (
-          <AutofillPanel period={period} timeZone={timeZone} values={auto} />
-        )}
+        <div class="calendar-rail">
+          <Unscheduled clips={clips} />
+          {mode === "week" && (
+            <AutofillPanel period={period} timeZone={timeZone} values={auto} />
+          )}
+          <p class="muted calendar-hint">
+            Select a draft or queued post to set its time, or drag it onto the
+            schedule.
+          </p>
+        </div>
       </div>
       <EntryDialog period={period} timeZone={timeZone} />
       <ShortcutFooter />

@@ -28,6 +28,7 @@ export const actionSchema = z.discriminatedUnion("action", [
     action: z.literal("caption"),
     ...postKey,
     title: z.string().max(500).optional(),
+    titleSource: z.enum(["shared", "override"]).optional(),
     caption: z.string().max(10000).optional(),
     captionSource: z.enum(["shared", "override"]).optional(),
     draftVersion: z.int().nonnegative().optional(),
@@ -156,6 +157,7 @@ export function postAction(
       id,
       platform,
       title: str(form, "title"),
+      titleSource: str(form, "titleSource"),
       caption: str(form, "caption"),
       captionSource: str(form, "captionSource"),
       draftVersion: form.has("draftVersion")

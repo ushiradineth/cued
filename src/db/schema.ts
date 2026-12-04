@@ -34,6 +34,7 @@ export const clips = sqliteTable("clips", {
     .notNull()
     .default(false),
   sharedCaption: text("shared_caption").notNull().default(""),
+  sharedTitle: text("shared_title").notNull().default(""),
   version: integer().notNull().default(1),
   approvedVersion: integer("approved_version"),
   rejectedAt: integer("rejected_at"),
@@ -97,6 +98,9 @@ export const posts = sqliteTable(
       .references(() => clips.id),
     platform: text({ enum: platforms }).notNull(),
     title: text().notNull().default(""),
+    titleOverride: integer("title_override", { mode: "boolean" })
+      .notNull()
+      .default(false),
     caption: text().notNull().default(""),
     captionOverride: integer("caption_override", { mode: "boolean" })
       .notNull()
@@ -127,6 +131,7 @@ export const posts = sqliteTable(
 export const postTemplates = sqliteTable("caption_templates", {
   name: text().primaryKey(),
   caption: text().notNull(),
+  title: text(),
   youtubeTitle: text("youtube_title"),
   drafts: text({ mode: "json" }).$type<TemplateDrafts>(),
 });

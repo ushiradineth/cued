@@ -37,9 +37,11 @@ export const draftOptionsSchema = {
 
 export const sharedCaptionLimit = 2200;
 export const sharedCaptionText = z.string().max(sharedCaptionLimit);
+export const sharedTitleLimit = 100;
+export const sharedTitleText = z.string().max(sharedTitleLimit);
 export const templateName = z.string().trim().min(1).max(64);
 const sharedOrOverride = z.string().max(10000).nullable();
-const title = z.string().max(500);
+const title = z.string().max(500).nullable();
 export const templateDrafts = z.strictObject({
   youtube: z
     .strictObject({ title, caption: sharedOrOverride, options: youtubeOptions })
@@ -52,6 +54,7 @@ export const templateDrafts = z.strictObject({
       title,
       caption: sharedOrOverride,
       preferences: tiktokPreferences,
+      consent: z.boolean().optional(),
     })
     .optional(),
 });

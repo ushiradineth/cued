@@ -440,15 +440,12 @@ platformSection?.addEventListener("input", (event) => {
     updateLength(event.target);
 });
 
-for (const draft of document.querySelectorAll("[data-post-draft]")) {
-  const source = draft.elements.namedItem("captionSource");
-  const caption = draft.elements.namedItem("caption");
-  const editor = draft.querySelector("[data-caption-override]");
-  const shared = draft.querySelector("[data-shared-caption-preview]");
+for (const source of document.querySelectorAll("[data-text-source]")) {
+  const input = document.getElementById(source.dataset.textSource);
+  const editor = input.closest(".text-override");
   const update = () => {
     const overridden = source.value === "override";
-    shared.hidden = overridden;
-    editor.hidden = caption.disabled = !overridden;
+    editor.hidden = input.disabled = !overridden;
   };
   source.addEventListener("change", update);
   update();
@@ -524,8 +521,8 @@ if (treatment && mediaPanel) {
         ? layout?.value !== savedLayout || formatId?.value !== savedFormatId
         : x !== Number(treatment.dataset.crop));
     output.value = x.toFixed(2);
-    cropControls.hidden = custom;
-    saveLabel.textContent = custom ? "Save & render" : "Save treatment";
+    cropControls.hidden = !enabled;
+    saveLabel.textContent = custom ? "Save & render" : "Save framing";
     unsaved.hidden =
       !framingChanged &&
       String(normalize.checked) === treatment.dataset.normalizeAudio;

@@ -11,7 +11,7 @@ import { getPost, Posts, tiktokConsentProof } from "../src/domain/posts";
 import { MediaStore } from "../src/media/store";
 import { createApp } from "../src/web/app";
 
-test("a full post template copies text and reusable options but never carries TikTok approval or overwrites a pinned post", async () => {
+test("a post template applies shared titles and optional TikTok consent only to editable drafts", async () => {
   const data = await mkdtemp(join(tmpdir(), "shuclips-post-templates-"));
   const config = loadConfig({
     SHUCLIPS_DATA: data,
@@ -66,8 +66,10 @@ test("a full post template copies text and reusable options but never carries Ti
     const template = {
       name: "Ranked",
       caption: "\nLast round\n#mytag",
+      title: "Ranked highlights",
       clip: source,
       "youtube.text": "custom",
+      "youtube.titleSource": "override",
       "youtube.title": "The final round",
       "youtube.caption": "Long description",
       "youtube.privacy": "unlisted",
@@ -75,7 +77,6 @@ test("a full post template copies text and reusable options but never carries Ti
       "instagram.text": "custom",
       "instagram.caption": "",
       "tiktok.text": "shared",
-      "tiktok.title": "Fallback",
       "tiktok.privacy": preferences.privacy,
       "tiktok.comments": "on",
       "tiktok.stitch": "on",
@@ -141,14 +142,18 @@ test("a full post template copies text and reusable options but never carries Ti
     const tiktokPanel = html.match(
       /<section id="tiktok"[\s\S]*?<\/section>/,
     )?.[0];
-    expect(tiktokPanel).toMatch(
-      /Shared caption for this post\s*<textarea[^>]*readonly[^>]*>\n\nLast round\n#mytag<\/textarea>/,
+    expect(html).not.toContain("Shared caption for this post");
+    expect(html).not.toContain("Description from shared caption");
+    expect(html).toMatch(
+      /name="sharedCaption"[^>]*>\n\nLast round\n#mytag<\/textarea>/,
     );
+    expect(tiktokPanel).toMatch(/name="consent"[^>]*checked=""/);
     expect(tiktokPanel).toContain(
       '<option value="PUBLIC_TO_EVERYONE" selected="">',
     );
     expect(getClip(db, target)).toMatchObject({
       sharedCaption: template.caption,
+      sharedTitle: template.title,
       approvedVersion: 1,
       normalizeAudio: true,
     });
@@ -162,6 +167,7 @@ test("a full post template copies text and reusable options but never carries Ti
       tiktok = getPost(db, target, "tiktok");
     expect(youtube).toMatchObject({
       title: "The final round",
+      titleOverride: true,
       caption: "Long description",
       captionOverride: true,
     });
@@ -172,19 +178,14 @@ test("a full post template copies text and reusable options but never carries Ti
     expect(tiktok).toMatchObject({
       caption: template.caption,
       captionOverride: false,
-      title: "Fallback",
+      title: template.title,
+      titleOverride: false,
       tiktokPreferences: null,
     });
-    expect(JSON.parse(tiktok.options)).toEqual(preferences);
-    const unable = await json("/api/action", {
-      action: "publish",
-      ids: [target],
-      platforms: ["tiktok"],
+    expect(JSON.parse(tiktok.options)).toEqual({
+      ...preferences,
+      consent: true,
     });
-    expect(unable.status).toBe(400);
-    expect(await unable.text()).toContain(
-      "Choose TikTok visibility and explicitly consent",
-    );
     const stale = await form(`/ui/clips/${target}/posts/tiktok`, {
       action: "caption",
       captionSource: "shared",
@@ -239,6 +240,7 @@ test("a full post template copies text and reusable options but never carries Ti
       ...preferences,
       privacy: "SELF_ONLY",
       duet: true,
+      consent: false,
     });
     expect(getPost(db, another, "instagram")).toMatchObject({
       caption: "",
@@ -249,6 +251,15 @@ test("a full post template copies text and reusable options but never carries Ti
     expect(getPost(db, target, "youtube")).toEqual(published);
     expect(getPost(db, target, "instagram")).toEqual(pinned);
     const appliedTikTok = getPost(db, target, "tiktok");
+    const unable = await json("/api/action", {
+      action: "publish",
+      ids: [target],
+      platforms: ["tiktok"],
+    });
+    expect(unable.status).toBe(400);
+    expect(await unable.text()).toContain(
+      "Choose TikTok visibility and explicitly consent",
+    );
     const review = await form(`/ui/clips/${target}/posts/tiktok`, {
       action: "publish_preview",
     });

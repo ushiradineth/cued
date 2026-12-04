@@ -3,6 +3,7 @@ import type { VideoLayout } from "../render/format-geometry";
 import { FormatControls, type FormatChoices } from "./format-controls";
 import type { ClipSummary } from "./queue-model";
 import { ClipPreview, Layout, SourceFrames } from "./views";
+import { Icon, PageHeading } from "./shell";
 
 export function FormatsPage({
   clips,
@@ -17,19 +18,27 @@ export function FormatsPage({
 }) {
   return (
     <Layout page="Formats">
-      <div class="library-page formats-page">
-        <header class="stack library-heading">
-          <h1>Video formats</h1>
-          <p class="muted">
-            Save reusable layouts for vertical clips. Editing a format doesn’t
-            change existing clips.
-          </p>
-          {reference && (
-            <a href={`/clips/${reference.clip.id}`}>Back to reference clip</a>
-          )}
-        </header>
-        {reference ? (
-          <>
+      <PageHeading
+        title="Video formats"
+        meta="Layouts for vertical clips. Edits don’t change existing clips or exports."
+      >
+        {reference && (
+          <a class="button" href={`/clips/${reference.clip.id}`}>
+            <Icon name="back" /> Reference clip
+          </a>
+        )}
+      </PageHeading>
+      {reference ? (
+        <div
+          class="format-workspace"
+          data-clip-media=""
+          data-width={reference.clip.width}
+          data-height={reference.clip.height}
+        >
+          <section
+            class="stack format-preview-panel"
+            aria-label="Reference preview"
+          >
             <form
               class="toolbar library-reference"
               method="get"
@@ -49,63 +58,51 @@ export function FormatsPage({
                   ))}
                 </select>
               </label>
-              <button type="submit">Change reference</button>
+              <button type="submit">Use clip</button>
             </form>
-            <div
-              class="format-workspace"
-              data-clip-media=""
-              data-width={reference.clip.width}
-              data-height={reference.clip.height}
-            >
-              <div class="stack format-preview-panel">
-                <h2>Preview</h2>
-                <ClipPreview
-                  clip={reference.clip}
-                  frames={reference.frames}
-                  sourceAvailable
-                  exportAvailable={false}
-                  canFormat
-                />
-                <SourceFrames clip={reference.clip} frames={reference.frames} />
-              </div>
-              <form
-                class="stack library-editor"
-                data-format-library=""
-                data-explicit-save=""
-              >
-                <h2>Format editor</h2>
-                <FormatControls
-                  library={`/ui/formats/${reference.clip.id}`}
-                  choices={formats}
-                  layout={reference.layout}
-                  source={null}
-                />
-                <p
-                  class="form-error"
-                  role="alert"
-                  data-format-load-error=""
-                  hidden
-                >
-                  The format editor couldn’t load. Reload to try again.
-                </p>
-                <noscript>
-                  <p>Enable JavaScript to edit video formats.</p>
-                </noscript>
-              </form>
-            </div>
-          </>
-        ) : (
-          <div class="stack library-empty">
-            <p>
-              Upload a clip to use as a preview when creating or editing a video
-              format.
+            <ClipPreview
+              clip={reference.clip}
+              frames={reference.frames}
+              sourceAvailable
+              exportAvailable={false}
+              canFormat
+            />
+            <SourceFrames clip={reference.clip} frames={reference.frames} />
+          </section>
+          <form
+            class="stack library-editor"
+            data-format-library=""
+            data-explicit-save=""
+          >
+            <h2>Format editor</h2>
+            <FormatControls
+              library={`/ui/formats/${reference.clip.id}`}
+              choices={formats}
+              layout={reference.layout}
+              source={null}
+            />
+            <p class="form-error" role="alert" data-format-load-error="" hidden>
+              The format editor couldn’t load. Reload to try again.
             </p>
-            <p>
-              <a href="/">Back to Queue</a>
-            </p>
-          </div>
-        )}
-      </div>
+            <noscript>
+              <p>Enable JavaScript to edit video formats.</p>
+            </noscript>
+          </form>
+        </div>
+      ) : (
+        <section class="stack library-empty">
+          <h2>No reference clips</h2>
+          <p>
+            Upload a clip to use as a preview when creating or editing a video
+            format.
+          </p>
+          <p>
+            <a class="button" href="/">
+              <Icon name="back" /> Queue
+            </a>
+          </p>
+        </section>
+      )}
     </Layout>
   );
 }

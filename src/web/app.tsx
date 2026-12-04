@@ -15,6 +15,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { z } from "zod";
 import css from "./static/app.css" with { type: "text" };
+import calendarCss from "./static/calendar.css" with { type: "text" };
 import systemCss from "./static/system.css" with { type: "text" };
 import formatCss from "./static/format-editor.css" with { type: "text" };
 import js from "./static/app.js" with { type: "text" };
@@ -52,7 +53,11 @@ import {
   savePostTemplate,
   templateFromClip,
 } from "../domain/posts";
-import { sharedCaptionText, templateName } from "../domain/post-settings";
+import {
+  sharedCaptionText,
+  sharedTitleText,
+  templateName,
+} from "../domain/post-settings";
 import { localDate, localToMillis, plusDays, weekOf } from "../domain/time";
 import { AccountVault, instagramGrantExpired } from "../jobs/accounts";
 import { linksActive, safeMessage } from "../jobs/publisher";
@@ -93,7 +98,6 @@ import {
   createDashboardSession,
   safeReturnTo,
   SignInPage,
-  signInCss,
   signInLocation,
 } from "./sign-in";
 import { readTemplateForm, templatePageUrl, TemplatesPage } from "./templates";
@@ -166,7 +170,11 @@ export function createApp(
     if (c.req.path === "/healthz" && c.req.method === "GET")
       return c.text("ok");
     const { path, method } = c.req;
-    if (path === "/signin" || path === "/static/sign-in.css") return next();
+    if (
+      path === "/signin" ||
+      (path === "/static/app.css" && (method === "GET" || method === "HEAD"))
+    )
+      return next();
     const isWorker = path.startsWith("/worker/");
     const apiOnly = /^(?:\/api|\/worker)(?:\/|$)/.test(path);
     const header = c.req.header("Authorization") ?? "";
@@ -196,9 +204,6 @@ export function createApp(
     }
     await next();
   });
-  app.get("/static/sign-in.css", (c) =>
-    c.body(signInCss, 200, { "Content-Type": "text/css; charset=utf-8" }),
-  );
   app.get("/signin", (c) =>
     c.html(<SignInPage returnTo={safeReturnTo(c.req.query("returnTo"))} />),
   );
@@ -355,6 +360,7 @@ export function createApp(
       case "caption":
         schedule.caption(a.id, a.platform, {
           title: a.title,
+          titleSource: a.titleSource,
           caption: a.caption,
           captionSource: a.captionSource,
           options: a.options,
@@ -424,6 +430,7 @@ export function createApp(
       clip,
       posts: postViews(db, id),
       sharedCaption: record.sharedCaption,
+      sharedTitle: record.sharedTitle,
       layout: record.layout,
       formats,
       formatSource: displayedFormat(
@@ -583,7 +590,7 @@ export function createApp(
     );
   });
   app.get("/static/app.css", (c) =>
-    c.body(`${css}\n${systemCss}\n${formatCss}`, 200, {
+    c.body(`${css}\n${calendarCss}\n${systemCss}\n${formatCss}`, 200, {
       "Content-Type": "text/css; charset=utf-8",
     }),
   );
@@ -708,10 +715,12 @@ export function createApp(
       getClip(db, id);
       switch (action) {
         case "save_shared":
-          schedule.saveSharedCaption(
-            id,
-            sharedCaptionText.parse(form.get("sharedCaption")),
-          );
+          schedule.saveSharedDraft(id, {
+            caption: sharedCaptionText.parse(form.get("sharedCaption")),
+            title: sharedTitleText
+              .optional()
+              .parse(form.get("sharedTitle") ?? undefined),
+          });
           break;
         case "apply_template":
           schedule.applyTemplate(id, templateName.parse(form.get("template")));
@@ -727,6 +736,7 @@ export function createApp(
           {...data}
           platform={platform}
           submittedSharedCaption={form.get("sharedCaption") ?? undefined}
+          submittedSharedTitle={form.get("sharedTitle") ?? undefined}
           draftError={failure.text}
         />,
         failure.status,
@@ -754,7 +764,10 @@ export function createApp(
       }
       if (form.get("action") !== "save")
         throw new Problem("Choose a template action.");
-      const fields = readTemplateForm(form);
+      const fields = readTemplateForm(
+        form,
+        active ? getPostTemplate(db, active).title : "",
+      );
       savePostTemplate(db, fields, active);
       return c.redirect(templatePageUrl(id, fields.name, true), 303);
     } catch (issue) {

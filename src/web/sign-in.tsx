@@ -6,8 +6,7 @@ import {
 } from "node:crypto";
 import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { raw } from "hono/html";
-export { default as signInCss } from "./static/sign-in.css" with { type: "text" };
+import { AppShell } from "./shell";
 
 const returnBase = "https://return.invalid";
 
@@ -141,31 +140,26 @@ export function SignInPage({
   error?: string;
 }) {
   return (
-    <>
-      {raw("<!doctype html>")}
-      <html lang="en">
-        <head>
-          <meta charset="utf-8" />
-          <meta name="viewport" content="width=device-width, initial-scale=1" />
-          <title>Sign in · ShuClips</title>
-          <link rel="stylesheet" href="/static/sign-in.css" />
-        </head>
-        <body>
-          <main class="sign-in">
-            <h1>Sign in to ShuClips</h1>
-            <p>Use your existing dashboard password.</p>
-            {error && (
-              <p class="sign-in-error" role="alert">
-                {error}
-              </p>
-            )}
-            <form method="post" action="/signin">
-              <input
-                type="hidden"
-                name="returnTo"
-                value={safeReturnTo(returnTo)}
-              />
-              <label for="username">Username</label>
+    <AppShell signedOut>
+      <main id="main" class="app-main app-rail sign-in" tabindex={-1}>
+        <section class="sign-in-panel" aria-labelledby="sign-in-title">
+          <header>
+            <h1 id="sign-in-title">Sign in</h1>
+            <p class="muted">Use your dashboard password.</p>
+          </header>
+          {error && (
+            <p class="sign-in-error" role="alert">
+              {error}
+            </p>
+          )}
+          <form method="post" action="/signin">
+            <input
+              type="hidden"
+              name="returnTo"
+              value={safeReturnTo(returnTo)}
+            />
+            <label class="field" for="username">
+              Username
               <input
                 id="username"
                 name="username"
@@ -176,7 +170,9 @@ export function SignInPage({
                 value="admin"
                 required
               />
-              <label for="password">Password</label>
+            </label>
+            <label class="field" for="password">
+              Password
               <input
                 id="password"
                 name="password"
@@ -184,11 +180,13 @@ export function SignInPage({
                 autocomplete="current-password"
                 required
               />
-              <button type="submit">Sign in</button>
-            </form>
-          </main>
-        </body>
-      </html>
-    </>
+            </label>
+            <button type="submit" class="primary-action">
+              Sign in
+            </button>
+          </form>
+        </section>
+      </main>
+    </AppShell>
   );
 }

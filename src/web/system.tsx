@@ -4,6 +4,7 @@ import type { Config } from "../config";
 import { localDateTime } from "../domain/time";
 import type { purge } from "../jobs/purge";
 import type { Platform } from "../platforms/types";
+import { PageHeading } from "./shell";
 import type { WorkerStatus, queueCounts, systemJobs } from "./system-model";
 import {
   Action,
@@ -152,7 +153,10 @@ function Accounts({
                     </p>
                   )}
                   <p>
-                    {account.today} / {dailyCap} posts today
+                    <span class="queue-mono">
+                      {account.today} / {dailyCap}
+                    </span>{" "}
+                    posts today
                   </p>
                   {(account.scopes?.length ||
                     account.expiresAt !== undefined) && (
@@ -190,7 +194,11 @@ function Cleanup({ cleanup }: { cleanup?: SystemProps["cleanup"] }) {
   const hasFiles = !!(cleanup?.originals.length || cleanup?.exports.length);
   return (
     <>
-      <form action="/ui/system#storage" method="post" class="storage-actions">
+      <form
+        action="/ui/system#storage"
+        method="post"
+        class="toolbar storage-actions"
+      >
         <Action value="purge_preview">Preview cleanup</Action>
         {cleanup?.dryRun && hasFiles && (
           <button
@@ -245,24 +253,26 @@ export function SystemPage({
         />
       }
     >
-      <div class="system-settings">
-        <div class="system-title">
-          <h1>System</h1>
-          <form method="post" action="/logout">
-            <button type="submit">Sign out</button>
-          </form>
-        </div>
-        <Notice message={message} />
-        <Accounts
-          accounts={accounts}
-          timeZone={timeZone}
-          dailyCap={dailyCap}
-          publicLinks={publicLinks}
-        />
+      <PageHeading title="System" meta={timeZone}>
+        <form method="post" action="/logout">
+          <button type="submit">Sign out</button>
+        </form>
+      </PageHeading>
+      <Notice message={message} />
+      <Accounts
+        accounts={accounts}
+        timeZone={timeZone}
+        dailyCap={dailyCap}
+        publicLinks={publicLinks}
+      />
+      <div class="system-tools">
         <SystemSection name="Worker" id="worker">
           <div class="system-worker-summary">
             <WorkerIndicator status={workerStatus} />
-            <span>{completed} renders completed today</span>
+            <span>
+              {completed} {completed === 1 ? "render" : "renders"} completed
+              today
+            </span>
           </div>
           <p class="muted">
             {worker ? (

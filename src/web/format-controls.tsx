@@ -141,7 +141,7 @@ export function FormatControls({
       {library ? (
         tools
       ) : (
-        <details class="format-adjust">
+        <details class="format-adjust layout-disclosure">
           <summary>Adjust layout</summary>
           {tools}
           <button type="button" data-format-export="" hidden>
@@ -167,7 +167,12 @@ export function FormatControls({
             <button type="button" data-format-action="update" disabled>
               Update saved format
             </button>
-            <button type="button" data-format-action="delete" disabled>
+            <button
+              type="button"
+              class="danger-action"
+              data-format-action="delete"
+              disabled
+            >
               Delete format
             </button>
           </div>

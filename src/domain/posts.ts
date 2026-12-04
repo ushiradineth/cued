@@ -46,6 +46,10 @@ function optionsFor(post: Pick<Post, "platform" | "options">): Options {
   };
 }
 
+function supportsSharedTitle(platform: Platform) {
+  return platform !== "instagram";
+}
+
 export function listPostTemplates(db: Db) {
   return db
     .select({ name: postTemplates.name })
@@ -62,7 +66,12 @@ export function getPostTemplate(db: Pick<Db, "select">, name: string) {
 
 export function savePostTemplate(
   db: Db,
-  fields: { name: string; caption: string; drafts: TemplateDrafts },
+  fields: {
+    name: string;
+    caption: string;
+    title: string | null;
+    drafts: TemplateDrafts;
+  },
   original?: string,
 ) {
   db.transaction(
@@ -100,7 +109,10 @@ export function deletePostTemplate(db: Db, name: string) {
 
 export function templateFromClip(
   db: Db,
-  clip: Pick<ReturnType<typeof getClip>, "id" | "sharedCaption">,
+  clip: Pick<
+    ReturnType<typeof getClip>,
+    "id" | "sharedCaption" | "sharedTitle"
+  >,
 ) {
   const drafts: TemplateDrafts = {};
   const rows = db
@@ -110,11 +122,12 @@ export function templateFromClip(
     .all();
   for (const post of rows) {
     const caption = post.captionOverride ? post.caption : null;
+    const title = post.titleOverride ? post.title : null;
     const options = optionsFor(post);
     switch (post.platform) {
       case "youtube":
         drafts.youtube = {
-          title: post.title,
+          title,
           caption,
           options: {
             privacy:
@@ -136,8 +149,9 @@ export function templateFromClip(
         break;
       case "tiktok":
         drafts.tiktok = {
-          title: post.title,
+          title,
           caption,
+          consent: options.consent === true,
           preferences:
             options.privacy || !post.tiktokPreferences
               ? {
@@ -152,7 +166,13 @@ export function templateFromClip(
         break;
     }
   }
-  return { name: "", caption: clip.sharedCaption, drafts, youtubeTitle: null };
+  return {
+    name: "",
+    caption: clip.sharedCaption,
+    title: clip.sharedTitle,
+    drafts,
+    youtubeTitle: null,
+  };
 }
 export function getPost(
   db: Pick<Db, "select">,
@@ -186,6 +206,7 @@ export function postViews(db: Db, clipId: string) {
       note: p.note,
       error: p.error,
       title: p.title,
+      titleOverride: p.titleOverride,
       caption: p.caption,
       captionOverride: p.captionOverride,
       tiktokPreferences: isEditablePost(p) ? p.tiktokPreferences : null,
@@ -279,6 +300,7 @@ export class Posts {
       caption?: string;
       options?: Options;
       captionSource?: "shared" | "override";
+      titleSource?: "shared" | "override";
       consentProof?: string;
       draftVersion?: number;
     },
@@ -295,29 +317,52 @@ export class Posts {
             "This draft changed in another tab. Review the saved draft before editing it again.",
             409,
           );
-        const { options, captionSource, caption, title, consentProof } = fields;
-        const follows = captionSource === "shared";
-        const selectedCaption = follows
-          ? getClip(tx, id).sharedCaption
-          : (caption ?? row.caption);
+        const {
+          options,
+          captionSource,
+          caption,
+          titleSource,
+          title,
+          consentProof,
+        } = fields;
+        const followsCaption = captionSource === "shared";
+        const hasSharedTitle = supportsSharedTitle(platform);
+        const followsTitle = hasSharedTitle && titleSource === "shared";
+        const clip =
+          followsCaption || followsTitle ? getClip(tx, id) : undefined;
+        const selectedCaption =
+          (followsCaption && clip ? clip.sharedCaption : caption) ??
+          row.caption;
+        const selectedTitle =
+          (followsTitle && clip ? clip.sharedTitle : title) ?? row.title;
         const updates = draftOptionsSchema[platform].parse(options ?? {});
         const next = { ...optionsFor(row), ...updates };
         if (platform === "tiktok") {
-          const text = selectedCaption || (title ?? row.title);
+          const text = selectedCaption || selectedTitle;
           // Forms confirm the text last shown; CLI/API clients can provide the exact text inline.
           const reviewed =
             consentProof !== undefined
               ? consentProof === tiktokConsentProof(text)
-              : (!follows && !!caption) ||
-                (!selectedCaption && title !== undefined);
-          next.consent = !!options?.consent && reviewed;
+              : (!followsCaption && !!caption) ||
+                (!selectedCaption && !followsTitle && title !== undefined);
+          if (options?.consent !== undefined) {
+            next.consent = options.consent && reviewed;
+          } else if (text !== (row.caption || row.title)) {
+            next.consent = false;
+          }
         }
         tx.update(posts)
           .set({
-            title,
+            title: selectedTitle,
+            titleOverride: hasSharedTitle
+              ? !followsTitle &&
+                (titleSource === "override" ||
+                  title !== undefined ||
+                  row.titleOverride)
+              : undefined,
             caption: selectedCaption,
             captionOverride:
-              !follows &&
+              !followsCaption &&
               (captionSource === "override" ||
                 caption !== undefined ||
                 row.captionOverride),
@@ -332,8 +377,8 @@ export class Posts {
     );
   }
 
-  saveSharedCaption(clipId: string, caption: string) {
-    this.db.transaction((tx) => this.writeDrafts(tx, clipId, { caption }), {
+  saveSharedDraft(clipId: string, fields: { caption: string; title?: string }) {
+    this.db.transaction((tx) => this.writeDrafts(tx, clipId, fields), {
       behavior: "immediate",
     });
   }
@@ -343,17 +388,20 @@ export class Posts {
     clipId: string,
     {
       caption,
+      title,
       youtubeTitle,
       drafts,
     }: {
       caption: string;
+      title?: string | null;
       youtubeTitle?: string | null;
       drafts?: TemplateDrafts | null;
     },
   ) {
-    getClip(tx, clipId);
+    const clip = getClip(tx, clipId);
+    const sharedTitle = title ?? clip.sharedTitle;
     tx.update(clips)
-      .set({ sharedCaption: caption })
+      .set({ sharedCaption: caption, sharedTitle })
       .where(eq(clips.id, clipId))
       .run();
     const editableRows = tx
@@ -367,11 +415,14 @@ export class Posts {
       if (draft) {
         tx.update(posts)
           .set({
-            title: "title" in draft ? draft.title : undefined,
+            title: "title" in draft ? (draft.title ?? sharedTitle) : undefined,
+            titleOverride: "title" in draft ? draft.title !== null : undefined,
             caption: draft.caption ?? caption,
             captionOverride: draft.caption !== null,
             options: JSON.stringify(
-              "options" in draft ? draft.options : draft.preferences,
+              "options" in draft
+                ? draft.options
+                : { ...draft.preferences, consent: draft.consent === true },
             ),
             tiktokPreferences: "preferences" in draft ? null : undefined,
             updatedAt,
@@ -380,22 +431,28 @@ export class Posts {
           .run();
         continue;
       }
-      const nextCaption =
-        !post.captionOverride && post.caption !== caption ? caption : undefined;
-      const title =
-        post.platform === "youtube" && !post.title && youtubeTitle
-          ? youtubeTitle
+      const nextCaption = post.captionOverride ? post.caption : caption;
+      const legacyTitle =
+        post.platform === "youtube" && !post.title && youtubeTitle;
+      const nextTitle =
+        legacyTitle ||
+        (supportsSharedTitle(post.platform) && !post.titleOverride
+          ? sharedTitle
+          : post.title);
+      if (nextCaption === post.caption && nextTitle === post.title) continue;
+      const options =
+        post.platform === "tiktok" &&
+        (nextCaption || nextTitle) !== (post.caption || post.title)
+          ? optionsFor(post)
           : undefined;
-      if (nextCaption === undefined && title === undefined) continue;
-      const options = optionsFor(post);
       tx.update(posts)
         .set({
           caption: nextCaption,
-          title,
-          options:
-            post.platform === "tiktok" && options.consent
-              ? JSON.stringify({ ...options, consent: false })
-              : undefined,
+          title: nextTitle,
+          titleOverride: legacyTitle ? true : undefined,
+          options: options?.consent
+            ? JSON.stringify({ ...options, consent: false })
+            : undefined,
           updatedAt,
         })
         .where(eq(posts.id, post.id))
@@ -655,18 +712,21 @@ export class Posts {
         tx.delete(jobs)
           .where(and(eq(jobs.kind, "publish"), eq(jobs.refId, post.id)))
           .run();
+        const clip = getClip(tx, id);
         tx.update(posts)
           .set({
             status: "cancelled",
             error: null,
-            caption: post.captionOverride
-              ? post.caption
-              : getClip(tx, id).sharedCaption,
+            caption: post.captionOverride ? post.caption : clip.sharedCaption,
+            title:
+              supportsSharedTitle(platform) && !post.titleOverride
+                ? clip.sharedTitle
+                : post.title,
             options:
               platform === "tiktok"
                 ? JSON.stringify({ ...optionsFor(post), consent: false })
                 : undefined,
-            updatedAt: Date.now(),
+            updatedAt: Math.max(Date.now(), post.updatedAt + 1),
           })
           .where(eq(posts.id, post.id))
           .run();

@@ -1,12 +1,15 @@
 /** @jsxImportSource hono/jsx */
-import { raw } from "hono/html";
 import type { Child } from "hono/jsx";
 import {
   isEditablePost,
   tiktokConsentProof,
   type postViews,
 } from "../domain/posts";
-import { sharedCaptionLimit, youtubeVisibility } from "../domain/post-settings";
+import {
+  sharedCaptionLimit,
+  sharedTitleLimit,
+  youtubeVisibility,
+} from "../domain/post-settings";
 import { sourceFormats } from "../media/source-format";
 import type { creatorInfo } from "../platforms/tiktok";
 import type { Options, Platform } from "../platforms/types";
@@ -14,6 +17,7 @@ import type { VideoLayout } from "../render/format-geometry";
 import { FormatControls, type FormatChoices } from "./format-controls";
 import { WorkerIndicator } from "./worker-status";
 import type { WorkerStatus } from "./system-model";
+import { AppShell, Icon, PageHeading, type AppPage } from "./shell";
 import {
   canQueueRender,
   nextPostAt,
@@ -31,11 +35,13 @@ export type ClipProps = {
   clip: ClipSummary;
   posts: PostView[];
   sharedCaption: string;
+  sharedTitle: string;
   layout: VideoLayout | null;
   formats: FormatChoices;
   formatSource: { id: string; name: string } | null;
   templates: { name: string }[];
   submittedSharedCaption?: string | undefined;
+  submittedSharedTitle?: string | undefined;
   draftError?: string | undefined;
   draftNotice?: string | undefined;
   timeZone: string;
@@ -67,81 +73,27 @@ export const platformNames = {
   instagram: "Instagram",
 } satisfies Record<Platform, string>;
 export const platforms: Platform[] = ["youtube", "tiktok", "instagram"];
-const pages = [
-  { name: "Queue", href: "/" },
-  { name: "Calendar", href: "/calendar" },
-  { name: "Templates", href: "/templates" },
-  { name: "Formats", href: "/formats" },
-  { name: "System", href: "/system" },
-] as const;
-
 export function Layout({
   page,
   status,
   children,
 }: {
-  page?: (typeof pages)[number]["name"] | "Clip";
+  page?: AppPage;
   status?: Child;
   children: Child;
 }) {
   return (
-    <>
-      {raw("<!doctype html>")}
-      <html
-        lang="en"
-        class={`compact-page ${page?.toLowerCase() ?? "error"}-page`}
+    <AppShell page={page} status={status}>
+      <main
+        class="app-main app-rail"
+        id="main"
+        tabindex={-1}
+        hx-history="false"
       >
-        <head>
-          <meta charset="utf-8" />
-          <meta name="viewport" content="width=device-width, initial-scale=1" />
-          <meta
-            name="htmx-config"
-            content={
-              '{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false}'
-            }
-          />
-          <title>
-            {page === "Queue"
-              ? "shuclips"
-              : `${page ?? "Request failed"} · shuclips`}
-          </title>
-          <link rel="stylesheet" href="/static/app.css" />
-          <script src="/static/htmx.js" defer></script>
-          <script src="/static/sha256.js" defer></script>
-          <script src="/static/app.js" defer></script>
-        </head>
-        <body>
-          <a class="skip-link" href="#main">
-            Skip to content
-          </a>
-          <header class="site-header">
-            <nav aria-label="Main">
-              <span>shuclips</span>
-              {pages.map(({ name, href }) => (
-                <a
-                  key={href}
-                  href={href}
-                  aria-current={
-                    page === name
-                      ? "page"
-                      : page === "Clip" && name === "Queue"
-                        ? "location"
-                        : undefined
-                  }
-                >
-                  {name}
-                </a>
-              ))}
-              {status}
-            </nav>
-          </header>
-          <main id="main" tabindex={-1} hx-history="false">
-            {children}
-          </main>
-          <ShortcutDialog />
-        </body>
-      </html>
-    </>
+        {children}
+      </main>
+      <ShortcutDialog />
+    </AppShell>
   );
 }
 
@@ -505,7 +457,7 @@ function QueueUpload() {
           data-pick-videos=""
           aria-describedby="upload-formats"
         >
-          Choose files
+          <Icon name="upload" /> Choose files
         </button>
         <input
           type="file"
@@ -567,7 +519,6 @@ export function Queue({
         />
       }
     >
-      <h1 class="sr-only">Queue</h1>
       <section
         id="queue-results"
         data-upload-empty={
@@ -581,6 +532,23 @@ export function Queue({
         hx-swap="outerHTML"
         hx-push-url="true"
       >
+        <PageHeading title="Queue">
+          <form action="/ui/queue" method="post">
+            <QueueFields state={state} />
+            <Action value="render_treated" disabled={!model.canRenderAll}>
+              Render all treated
+            </Action>
+          </form>
+          <button
+            type="button"
+            class="primary-action"
+            data-queue-upload=""
+            data-pick-videos=""
+            hidden
+          >
+            <Icon name="upload" /> Upload clips
+          </button>
+        </PageHeading>
         <div class="queue-toolbar">
           <form
             id="queue-filter"
@@ -590,16 +558,18 @@ export function Queue({
             class="queue-search"
           >
             <QueueFields state={state} search />
+            <Icon name="search" />
             <input
               type="search"
               id="queue-filter-select"
               class="queue-mono"
               name="filter"
               value={state.filter}
-              placeholder="Filter clips… /"
+              placeholder="Filter clips…"
               aria-label="Filter clips by name, ID, or status"
               aria-keyshortcuts="/"
             />
+            <kbd aria-hidden="true">/</kbd>
             <button type="submit" class="sr-only focus-control">
               Apply filter
             </button>
@@ -614,27 +584,11 @@ export function Queue({
                   hx-get={href}
                   aria-current={stage === state.stage ? "page" : undefined}
                 >
-                  {label} <span class="num">{count}</span>
+                  {label} <span class="queue-mono">{count}</span>
                 </a>
               );
             })}
           </nav>
-          <div class="queue-commands">
-            <button
-              type="button"
-              data-queue-upload=""
-              data-pick-videos=""
-              hidden
-            >
-              Upload
-            </button>
-            <form action="/ui/queue" method="post">
-              <QueueFields state={state} />
-              <Action value="render_treated" disabled={!model.canRenderAll}>
-                Render all treated
-              </Action>
-            </form>
-          </div>
         </div>
         <QueueUpload />
         <noscript>
@@ -667,7 +621,7 @@ export function Queue({
                 <Action value="blur_fit" skipValidation>
                   Blur fit
                 </Action>
-                <label>
+                <label class="queue-schedule-field">
                   Schedule ({timeZone}){" "}
                   <input type="datetime-local" name="when" required />
                 </label>
@@ -726,7 +680,7 @@ export function Queue({
                     </th>
                     <th scope="col">Name</th>
                     <th scope="col">Duration</th>
-                    <th scope="col">Preset</th>
+                    <th scope="col">Framing</th>
                     <th scope="col">Render</th>
                     <th scope="col">Platforms</th>
                     <th scope="col" title={timeZone}>
@@ -754,7 +708,10 @@ export function Queue({
           </>
         ) : (
           (state.filter || state.stage !== "all") && (
-            <p class="muted queue-empty">No clips match this filter.</p>
+            <div class="queue-empty">
+              <p>No clips match this filter.</p>
+              <a href="/">Clear filters</a>
+            </div>
           )
         )}
       </section>
@@ -826,6 +783,7 @@ function FieldLength({
 function SharedDraft({
   clip,
   sharedCaption,
+  sharedTitle,
   templates,
   draftError,
   draftNotice,
@@ -834,6 +792,7 @@ function SharedDraft({
   ClipProps,
   | "clip"
   | "sharedCaption"
+  | "sharedTitle"
   | "templates"
   | "draftError"
   | "draftNotice"
@@ -846,68 +805,75 @@ function SharedDraft({
       id="shared-draft"
       aria-labelledby="shared-draft-heading"
     >
-      <div class="template-picker">
-        {templates.length > 0 && (
-          <form
-            class="toolbar template-apply"
-            method="post"
-            action={`${uiClipPath(clip.id)}/draft`}
-            data-template-apply=""
-          >
-            <input type="hidden" name="platform" value={platform} />
-            <label class="field">
-              Post template
-              <select name="template" required>
-                <option value="">Select a template</option>
-                {templates.map(({ name }) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <Action value="apply_template">Apply template</Action>
-          </form>
-        )}
+      <div class="section-bar">
+        <h2 id="shared-draft-heading">Shared draft</h2>
         <a href={`/templates?clip=${clip.id}`}>
           {templates.length ? "Manage templates" : "Create a post template"}
         </a>
       </div>
+      {templates.length > 0 && (
+        <form
+          class="toolbar template-apply"
+          method="post"
+          action={`${uiClipPath(clip.id)}/draft`}
+          data-template-apply=""
+        >
+          <input type="hidden" name="platform" value={platform} />
+          <label class="field">
+            Post template
+            <select name="template" required>
+              <option value="">Select a template</option>
+              {templates.map(({ name }) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <Action value="apply_template">Apply template</Action>
+        </form>
+      )}
       <Notice message={draftNotice} />
       <form class="stack" method="post" action={`${uiClipPath(clip.id)}/draft`}>
         <input type="hidden" name="platform" value={platform} />
-        <h2 id="shared-draft-heading">Shared caption</h2>
-        <p class="muted" id="shared-caption-hint">
-          Used on all three platforms unless overridden. Queued and published
-          posts keep their saved captions.
-        </p>
         {draftError && (
           <p class="form-error" role="alert">
             {draftError}
           </p>
         )}
-        <div class="field">
+        <label class="field">
+          Shared title
+          <input
+            id="shared-title"
+            name="sharedTitle"
+            type="text"
+            value={sharedTitle}
+            maxlength={sharedTitleLimit}
+          />
+        </label>
+        <label class="field">
+          <span class="field-heading">
+            Shared caption
+            <FieldLength
+              id={id}
+              value={sharedCaption}
+              limit={sharedCaptionLimit}
+              utf16
+            />
+          </span>
           <textarea
             id={id}
             name="sharedCaption"
             rows={3}
             maxlength={sharedCaptionLimit}
-            aria-labelledby="shared-draft-heading"
-            aria-describedby="shared-caption-hint"
           >
             {textareaContent(sharedCaption)}
           </textarea>
-        </div>
-        <div class="toolbar shared-draft-tools">
+        </label>
+        <div class="toolbar">
           <Action value="save_shared" primary>
-            Save shared caption
+            Save shared draft
           </Action>
-          <FieldLength
-            id={id}
-            value={sharedCaption}
-            limit={sharedCaptionLimit}
-            utf16
-          />
         </div>
       </form>
     </section>
@@ -919,13 +885,11 @@ function PostDraft({
   action,
   creator,
   clip,
-  sharedCaption,
 }: {
   post: PostView;
   action: string;
   creator: CreatorInfo | undefined;
   clip: ClipSummary;
-  sharedCaption: string;
 }) {
   const { platform, options } = post;
   const privacy =
@@ -935,6 +899,7 @@ function PostDraft({
   const picked = options.privacy ?? "";
   const titleId = `${platform}-title`;
   const captionId = `${platform}-caption`;
+  const captionLabel = platform === "youtube" ? "Description" : "Caption";
   return (
     <form
       class="stack draft-form"
@@ -943,50 +908,51 @@ function PostDraft({
       data-post-draft={platform}
     >
       <input type="hidden" name="draftVersion" value={post.updatedAt} />
-      {platform !== "instagram" && (
+      <div class="post-text">
+        {platform !== "instagram" && (
+          <label class="field">
+            Title
+            <select name="titleSource" data-text-source={titleId}>
+              <option value="shared" selected={!post.titleOverride}>
+                Shared title
+              </option>
+              <option value="override" selected={post.titleOverride}>
+                Custom title
+              </option>
+            </select>
+          </label>
+        )}
         <label class="field">
-          <span>
-            {platform === "youtube" ? (
-              <>
-                Title ·{" "}
-                <FieldLength id={titleId} value={post.title} limit={100} />
-              </>
-            ) : (
-              "Fallback title (if caption is empty)"
-            )}
-          </span>
-          <input
-            id={titleId}
-            type="text"
-            name="title"
-            value={post.title}
-            maxlength={platform === "youtube" ? 100 : undefined}
-          />
+          {captionLabel}
+          <select name="captionSource" data-text-source={captionId}>
+            <option value="shared" selected={!post.captionOverride}>
+              Shared caption
+            </option>
+            <option value="override" selected={post.captionOverride}>
+              Custom {captionLabel.toLowerCase()}
+            </option>
+          </select>
         </label>
-      )}
-      <label class="field">
-        {platform === "youtube" ? "Description" : "Caption"}
-        <select name="captionSource">
-          <option value="shared" selected={!post.captionOverride}>
-            Shared caption
-          </option>
-          <option value="override" selected={post.captionOverride}>
-            Custom {platform === "youtube" ? "description" : "caption"}
-          </option>
-        </select>
-      </label>
-      <label class="field" data-shared-caption-preview="">
-        {platform === "youtube"
-          ? "Description from shared caption"
-          : "Shared caption for this post"}
-        <textarea rows={3} readonly placeholder="No shared caption saved.">
-          {textareaContent(sharedCaption)}
-        </textarea>
-      </label>
-      <div data-caption-override="">
-        <label class="field">
-          <span>
-            {platform === "youtube" ? "Custom description" : "Custom caption"} ·{" "}
+        {platform !== "instagram" && (
+          <label class="field text-override">
+            <span class="field-heading">
+              Custom title{" "}
+              {platform === "youtube" && (
+                <FieldLength id={titleId} value={post.title} limit={100} />
+              )}
+            </span>
+            <input
+              id={titleId}
+              type="text"
+              name="title"
+              value={post.title}
+              maxlength={platform === "youtube" ? 100 : 500}
+            />
+          </label>
+        )}
+        <label class="field text-override">
+          <span class="field-heading">
+            Custom {captionLabel.toLowerCase()}
             <FieldLength
               id={captionId}
               value={post.caption}
@@ -1068,18 +1034,16 @@ function PostDraft({
               disabled={creator?.stitchDisabled}
             />
           </div>
-          <details class="post-disclosure">
-            <summary>Calendar auto-fill</summary>
+          <div class="music-confirmation">
             <Toggle
               name="consent"
               label="I confirm music usage for this clip."
               checked={options.consent}
             />
             <p class="muted">
-              <TikTokMusicLink />. Not needed when scheduling this clip
-              directly.
+              For Calendar auto-fill. <TikTokMusicLink />.
             </p>
-          </details>
+          </div>
           <input
             type="hidden"
             name="consentProof"
@@ -1106,14 +1070,12 @@ function PostPanel({
   clip,
   timeZone,
   creator,
-  sharedCaption,
   issue,
 }: {
   post: PostView;
   clip: ClipSummary;
   timeZone: string;
   creator: CreatorInfo | undefined;
-  sharedCaption: string;
   issue?: string | undefined;
 }) {
   const action = `${uiClipPath(clip.id)}/posts/${post.platform}`;
@@ -1191,7 +1153,6 @@ function PostPanel({
             action={action}
             creator={creator}
             clip={clip}
-            sharedCaption={sharedCaption}
           />
         ) : (
           <div class="stack">
@@ -1520,6 +1481,7 @@ function ClipMedia({
         exportAvailable={exportAvailable}
         canFormat={canFormat}
       />
+      <SourceFrames clip={clip} frames={frames} />
       <section class="clip-section" aria-labelledby="treatment-heading">
         <h2 id="treatment-heading">Framing</h2>
         <form
@@ -1563,23 +1525,28 @@ function ClipMedia({
               </label>
             )}
           </fieldset>
-          <label class="field" data-crop-controls="">
-            Crop position
-            <span class="clip-crop-range queue-mono">
-              <span aria-hidden="true">0.00</span>
-              <input
-                type="range"
-                name="cropX"
-                min={0}
-                max={1}
-                step={0.01}
-                value={clip.cropX}
-                disabled={!canTreat}
-              />
-              <span aria-hidden="true">1.00</span>
-              <output data-crop-value="">{clip.cropX.toFixed(2)}</output>
-            </span>
-          </label>
+          <details
+            class="layout-disclosure"
+            data-crop-controls=""
+            hidden={clip.preset !== "crop"}
+          >
+            <summary>Adjust layout</summary>
+            <label class="field">
+              Crop position
+              <span class="clip-crop-range queue-mono">
+                <input
+                  type="range"
+                  name="cropX"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={clip.cropX}
+                  disabled={!canTreat}
+                />
+                <output data-crop-value="">{clip.cropX.toFixed(2)}</output>
+              </span>
+            </label>
+          </details>
           {canFormat ? (
             <FormatControls
               clipId={clip.id}
@@ -1613,18 +1580,17 @@ function ClipMedia({
               Applied on the next render. The original audio stays unchanged.
             </p>
           </div>
-          <SourceFrames clip={clip} frames={frames} />
           <p class="muted">
             v{clip.version} · <Status value={clip.renderStatus} /> ·{" "}
             {clip.approved ? "Approved" : "Not approved"}
             <span data-unsaved-treatment="" hidden>
               {" "}
-              · unsaved treatment
+              · unsaved changes
             </span>
           </p>
           <div class="toolbar">
             <Action value="treat" primary disabled={!canTreat}>
-              <span data-treatment-save-label="">Save treatment</span>
+              <span data-treatment-save-label="">Save framing</span>
             </Action>
             <button type="reset" disabled={!canTreat}>
               Revert
@@ -1754,11 +1720,13 @@ export function ClipPage({
   clip,
   posts,
   sharedCaption,
+  sharedTitle,
   layout,
   formats,
   formatSource,
   templates,
   submittedSharedCaption,
+  submittedSharedTitle,
   draftError,
   draftNotice,
   timeZone,
@@ -1782,44 +1750,59 @@ export function ClipPage({
   const selected = platform ?? orderedPosts[0]?.platform;
   return (
     <Layout page="Clip" status={<OperatorStatus {...health} />}>
-      <div class="clip-toolbar queue-mono">
-        <div class="clip-identity">
-          <a href="/" aria-label="Back to Queue">
-            ← Queue
-          </a>
-          <span aria-hidden="true"> · </span>
-          <span title={clip.id}>{clip.id.slice(0, 8)}</span>
-          <span aria-hidden="true"> · </span>
-          <h1>{clip.originalName}</h1>
-          <span aria-hidden="true"> · </span>
-          <span class="clip-technical">
-            {clock(clip.duration)} · {clip.width}×{clip.height} ·{" "}
-            {numeric.format(fps)} fps
+      <PageHeading
+        title={clip.originalName}
+        meta={
+          <span class="queue-mono" title={clip.id}>
+            {clip.id.slice(0, 8)} · {clock(clip.duration)} · {clip.width}×
+            {clip.height} · {numeric.format(fps)} fps
           </span>
-        </div>
-        <nav class="clip-pager" aria-label="Adjacent clips">
-          <span aria-hidden="true">[</span>{" "}
+        }
+      >
+        <a class="button" href="/" aria-label="Back to Queue">
+          <Icon name="back" /> Queue
+        </a>
+        <nav class="clip-pager toolbar" aria-label="Adjacent clips">
           {previous ? (
             <a
+              class="button icon-button"
               href={clipPath(previous)}
               data-clip-previous=""
               aria-label="Previous clip"
             >
-              prev
+              <Icon name="previous" />
             </a>
           ) : (
-            <span class="muted">prev</span>
-          )}{" "}
+            <button
+              class="icon-button"
+              type="button"
+              aria-label="Previous clip"
+              disabled
+            >
+              <Icon name="previous" />
+            </button>
+          )}
           {next ? (
-            <a href={clipPath(next)} data-clip-next="" aria-label="Next clip">
-              next
+            <a
+              class="button icon-button"
+              href={clipPath(next)}
+              data-clip-next=""
+              aria-label="Next clip"
+            >
+              <Icon name="next" />
             </a>
           ) : (
-            <span class="muted">next</span>
-          )}{" "}
-          <span aria-hidden="true">]</span>
+            <button
+              class="icon-button"
+              type="button"
+              aria-label="Next clip"
+              disabled
+            >
+              <Icon name="next" />
+            </button>
+          )}
         </nav>
-      </div>
+      </PageHeading>
       {!platform && error && (
         <p class="clip-issue clip-page-issue form-error" role="alert">
           {error}
@@ -1845,6 +1828,7 @@ export function ClipPage({
           <SharedDraft
             clip={clip}
             sharedCaption={submittedSharedCaption ?? sharedCaption}
+            sharedTitle={submittedSharedTitle ?? sharedTitle}
             templates={templates}
             draftError={draftError}
             draftNotice={draftNotice}
@@ -1864,7 +1848,7 @@ export function ClipPage({
                     (state) => post.status === state,
                   ) && (
                     <span class="status" data-state={post.status}>
-                      <span aria-hidden="true"> ·</span>
+                      <span class="post-tab-mark" aria-hidden="true"></span>
                       <span class="sr-only"> ({words(post.status)})</span>
                     </span>
                   )}
@@ -1881,7 +1865,6 @@ export function ClipPage({
               clip={clip}
               timeZone={timeZone}
               creator={creator}
-              sharedCaption={sharedCaption}
               issue={
                 (platform === post.platform ? error : undefined) ??
                 (post.platform === "tiktok" ? message : undefined)

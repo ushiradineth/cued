@@ -36,9 +36,9 @@ test("the private libraries create presets while clips only apply them", async (
       body: new URLSearchParams({
         action: "save",
         name: "Ranked clips",
+        title: "The final round",
         caption: "Shared #ranked",
         "youtube.text": "shared",
-        "youtube.title": "The final round",
         "youtube.privacy": "unlisted",
       }),
     });

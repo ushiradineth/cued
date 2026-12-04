@@ -74,6 +74,15 @@ test("real CLI, HTTP and ffmpeg: ingest, review, re-render and dispatch pinned e
     expect(crossSite.status).toBe(403);
     const queuePage = await api("/");
     expect(await queuePage.text()).toContain("<title>shuclips</title>");
+    const signIn = await fetch(new URL("/signin", http.url));
+    const stylesheetPath = (await signIn.text()).match(
+      /rel="stylesheet" href="([^"]+)"/,
+    )?.[1];
+    expect(stylesheetPath).toBe("/static/app.css");
+    const stylesheet = await fetch(new URL("/static/app.css", http.url));
+    expect(stylesheet.ok).toBe(true);
+    expect(stylesheet.headers.get("Content-Type")).toStartWith("text/css");
+    expect((await stylesheet.text()).length).toBeGreaterThan(1000);
     expect(await (await api("/static/htmx.js")).text()).toContain("htmx");
     const clipFile = join(dir, "test-gameplay.mp4");
     await capture([
