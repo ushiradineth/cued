@@ -13,19 +13,19 @@ import { MediaStore } from "../src/media/store";
 import { createApp } from "../src/web/app";
 
 async function fixture() {
-  const data = await mkdtemp(join(tmpdir(), "shuclips-calendar-"));
+  const data = await mkdtemp(join(tmpdir(), "cued-calendar-"));
   const config = loadConfig({
-    SHUCLIPS_DATA: data,
-    SHUCLIPS_API_TOKEN: "a".repeat(32),
-    SHUCLIPS_WORKER_TOKEN: "w".repeat(32),
-    SHUCLIPS_TOKEN_KEY: "11".repeat(32),
-    SHUCLIPS_TIME_ZONE: "Asia/Dubai",
-    SHUCLIPS_YOUTUBE_CLIENT_ID: "youtube-client",
-    SHUCLIPS_YOUTUBE_CLIENT_SECRET: "youtube-secret",
-    SHUCLIPS_TIKTOK_CLIENT_ID: "tiktok-client",
-    SHUCLIPS_TIKTOK_CLIENT_SECRET: "tiktok-secret",
-    SHUCLIPS_PUBLIC_ORIGIN: "https://media.example.test",
-    SHUCLIPS_LINK_KEY: "22".repeat(32),
+    CUED_DATA: data,
+    CUED_API_TOKEN: "a".repeat(32),
+    CUED_WORKER_TOKEN: "w".repeat(32),
+    CUED_TOKEN_KEY: "11".repeat(32),
+    CUED_TIME_ZONE: "Asia/Dubai",
+    CUED_YOUTUBE_CLIENT_ID: "youtube-client",
+    CUED_YOUTUBE_CLIENT_SECRET: "youtube-secret",
+    CUED_TIKTOK_CLIENT_ID: "tiktok-client",
+    CUED_TIKTOK_CLIENT_SECRET: "tiktok-secret",
+    CUED_PUBLIC_ORIGIN: "https://media.example.test",
+    CUED_LINK_KEY: "22".repeat(32),
   });
   const db = openDb(":memory:");
   const vault = new AccountVault(db, config);

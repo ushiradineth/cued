@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-const usage = "Usage: shuclips <server|worker|ctl> [arguments]";
+const usage = "Usage: cued <server|worker|ctl> [arguments]";
 
 export async function main(args = process.argv.slice(2)) {
   const [command, ...rest] = args;
@@ -17,8 +17,8 @@ export async function main(args = process.argv.slice(2)) {
         "db",
         "migrations",
       );
-      if (!process.env.SHUCLIPS_MIGRATIONS && existsSync(bundled)) {
-        process.env.SHUCLIPS_MIGRATIONS = bundled;
+      if (!process.env.CUED_MIGRATIONS && existsSync(bundled)) {
+        process.env.CUED_MIGRATIONS = bundled;
       }
       await (await import("./server")).main();
       break;
@@ -42,7 +42,7 @@ if (import.meta.main) {
     await main();
   } catch (error) {
     console.error(
-      `shuclips: ${error instanceof Error ? error.message : String(error)}`,
+      `cued: ${error instanceof Error ? error.message : String(error)}`,
     );
     process.exitCode = 1;
   }

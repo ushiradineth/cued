@@ -21,16 +21,16 @@ const claimResult = z.object({
 
 export async function main() {
   const env = Bun.env;
-  const workerToken = env.SHUCLIPS_WORKER_TOKEN;
-  if (!workerToken) throw new Error("Set SHUCLIPS_WORKER_TOKEN.");
-  const root = new URL(env.SHUCLIPS_URL ?? "http://127.0.0.1:7432");
+  const workerToken = env.CUED_WORKER_TOKEN;
+  if (!workerToken) throw new Error("Set CUED_WORKER_TOKEN.");
+  const root = new URL(env.CUED_URL ?? "http://127.0.0.1:7432");
   if (
     root.protocol !== "https:" &&
     !["127.0.0.1", "localhost", "[::1]"].includes(root.hostname)
   ) {
     throw new Error("Use HTTPS for a remote worker connection.");
   }
-  const temp = env.SHUCLIPS_WORKER_TMP ?? process.env.TMPDIR ?? "/tmp";
+  const temp = env.CUED_WORKER_TMP ?? process.env.TMPDIR ?? "/tmp";
   const encoder = await detectEncoder();
   async function call(
     path: string,
@@ -70,7 +70,7 @@ export async function main() {
           await call(
             "/worker/claim",
             json({
-              name: env.SHUCLIPS_WORKER_NAME ?? hostname(),
+              name: env.CUED_WORKER_NAME ?? hostname(),
               audioNormalization: true,
               videoFormats: true,
             }),
@@ -82,7 +82,7 @@ export async function main() {
         continue;
       }
       const route = `/worker/jobs/${job.id}`;
-      const dir = await mkdtemp(join(temp, "shuclips-"));
+      const dir = await mkdtemp(join(temp, "cued-"));
       let healthy = true;
       const tick = setInterval(() => {
         void call(

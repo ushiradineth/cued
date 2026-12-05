@@ -24,14 +24,14 @@ release: (_bundle "linux-arm64") (_bundle "darwin-arm64")
 
 [private]
 _build target:
-    mkdir -p "dist/shuclips-{{target}}"
-    "{{bun}}" build --compile --target="bun-{{target}}" src/bin/main.ts --outfile="dist/shuclips-{{target}}/shuclips"
+    mkdir -p "dist/cued-{{target}}"
+    "{{bun}}" build --compile --target="bun-{{target}}" src/bin/main.ts --outfile="dist/cued-{{target}}/cued"
     # The Nix Bun executable's signature is invalidated by compilation on macOS.
-    if [ "{{target}}" = darwin-arm64 ] && [ "{{os()}}" = macos ]; then codesign --force --sign - "dist/shuclips-{{target}}/shuclips"; fi
+    if [ "{{target}}" = darwin-arm64 ] && [ "{{os()}}" = macos ]; then codesign --force --sign - "dist/cued-{{target}}/cued"; fi
 
 [private]
 _bundle target: (_build target)
-    mkdir -p "dist/shuclips-{{target}}/src/db"
-    rm -rf "dist/shuclips-{{target}}/src/db/migrations"
-    cp -R src/db/migrations "dist/shuclips-{{target}}/src/db/"
-    COPYFILE_DISABLE=1 tar -czf "dist/shuclips-{{target}}.tar.gz" -C dist "shuclips-{{target}}"
+    mkdir -p "dist/cued-{{target}}/src/db"
+    rm -rf "dist/cued-{{target}}/src/db/migrations"
+    cp -R src/db/migrations "dist/cued-{{target}}/src/db/"
+    COPYFILE_DISABLE=1 tar -czf "dist/cued-{{target}}.tar.gz" -C dist "cued-{{target}}"

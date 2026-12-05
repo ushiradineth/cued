@@ -12,27 +12,27 @@ import type { InstagramAccount, Platform } from "../src/platforms/types";
 import { createApp } from "../src/web/app";
 
 const env = {
-  SHUCLIPS_API_TOKEN: "a".repeat(32),
-  SHUCLIPS_WORKER_TOKEN: "w".repeat(32),
-  SHUCLIPS_TOKEN_KEY: "11".repeat(32),
-  SHUCLIPS_ORIGIN: "https://clips.example",
-  SHUCLIPS_YOUTUBE_CLIENT_ID: "youtube-app",
-  SHUCLIPS_YOUTUBE_CLIENT_SECRET: "youtube-secret",
-  SHUCLIPS_TIKTOK_CLIENT_ID: "tiktok-app",
-  SHUCLIPS_TIKTOK_CLIENT_SECRET: "tiktok-secret",
-  SHUCLIPS_INSTAGRAM_CLIENT_ID: "12345",
-  SHUCLIPS_INSTAGRAM_CLIENT_SECRET: "meta-secret",
+  CUED_API_TOKEN: "a".repeat(32),
+  CUED_WORKER_TOKEN: "w".repeat(32),
+  CUED_TOKEN_KEY: "11".repeat(32),
+  CUED_ORIGIN: "https://clips.example",
+  CUED_YOUTUBE_CLIENT_ID: "youtube-app",
+  CUED_YOUTUBE_CLIENT_SECRET: "youtube-secret",
+  CUED_TIKTOK_CLIENT_ID: "tiktok-app",
+  CUED_TIKTOK_CLIENT_SECRET: "tiktok-secret",
+  CUED_INSTAGRAM_CLIENT_ID: "12345",
+  CUED_INSTAGRAM_CLIENT_SECRET: "meta-secret",
 };
 
 async function dashboard(
   configId?: string,
   replies: Record<string, object> = {},
 ) {
-  const dir = await mkdtemp(join(tmpdir(), "shuclips-oauth-"));
+  const dir = await mkdtemp(join(tmpdir(), "cued-oauth-"));
   const config = loadConfig({
     ...env,
-    SHUCLIPS_DATA: dir,
-    SHUCLIPS_INSTAGRAM_CONFIG_ID: configId,
+    CUED_DATA: dir,
+    CUED_INSTAGRAM_CONFIG_ID: configId,
   });
   const db = openDb(":memory:");
   const calls: string[] = [];

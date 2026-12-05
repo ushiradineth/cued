@@ -7,7 +7,7 @@ import { parseArgs } from "node:util";
 import { z } from "zod";
 import type { Action } from "../web/actions";
 
-const help = `Usage: shuclips ctl <command>
+const help = `Usage: cued ctl <command>
 
   add <file...>
   ls [--status STATUS] [--json]
@@ -34,7 +34,7 @@ const help = `Usage: shuclips ctl <command>
 
 PLATFORM is youtube, tiktok, or instagram. Schedule and publish default to all three.
 --all-treated selects editable clips whose saved treatment changed from the initial version.
-Set SHUCLIPS_API_TOKEN and optionally SHUCLIPS_URL (default http://127.0.0.1:7432).`;
+Set CUED_API_TOKEN and optionally CUED_URL (default http://127.0.0.1:7432).`;
 
 const platform = z.enum(["youtube", "tiktok", "instagram"]);
 const preset = z.enum(["crop", "blur_fit"]);
@@ -66,15 +66,15 @@ function output(value: unknown) {
 }
 
 function makeClient() {
-  const base = new URL(process.env.SHUCLIPS_URL || "http://127.0.0.1:7432");
+  const base = new URL(process.env.CUED_URL || "http://127.0.0.1:7432");
   if (
     !["http:", "https:"].includes(base.protocol) ||
     base.username ||
     base.password
   )
-    fail("SHUCLIPS_URL must be an HTTP(S) URL without credentials.");
-  const token = process.env.SHUCLIPS_API_TOKEN;
-  if (!token) fail("Set SHUCLIPS_API_TOKEN first.");
+    fail("CUED_URL must be an HTTP(S) URL without credentials.");
+  const token = process.env.CUED_API_TOKEN;
+  if (!token) fail("Set CUED_API_TOKEN first.");
 
   async function request(path: string, init: RequestInit = {}) {
     const headers = new Headers(init.headers);
@@ -545,7 +545,7 @@ async function run(args: string[]) {
       );
     }
     default:
-      fail(`Unknown command: ${command}. See shuclips ctl --help.`);
+      fail(`Unknown command: ${command}. See cued ctl --help.`);
   }
 }
 
@@ -554,7 +554,7 @@ export async function main(args = process.argv.slice(2)) {
     await run(args);
   } catch (error) {
     console.error(
-      `shuclips ctl: ${error instanceof Error ? error.message : String(error)}`,
+      `cued ctl: ${error instanceof Error ? error.message : String(error)}`,
     );
     process.exitCode = 1;
   }

@@ -50,8 +50,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
       );
     return value;
   };
-  const apiToken = token("SHUCLIPS_API_TOKEN");
-  const workerToken = token("SHUCLIPS_WORKER_TOKEN");
+  const apiToken = token("CUED_API_TOKEN");
+  const workerToken = token("CUED_WORKER_TOKEN");
   if (apiToken === workerToken)
     throw new Error("The worker and API tokens must be different.");
   const key = (name: string) => {
@@ -60,20 +60,20 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
       throw new Error(`Set ${name} to 32 random bytes in hex.`);
     return Buffer.from(value, "hex");
   };
-  const tokenKey = key("SHUCLIPS_TOKEN_KEY");
-  const publicOrigin = env.SHUCLIPS_PUBLIC_ORIGIN
-    ? origin("SHUCLIPS_PUBLIC_ORIGIN", env.SHUCLIPS_PUBLIC_ORIGIN)
+  const tokenKey = key("CUED_TOKEN_KEY");
+  const publicOrigin = env.CUED_PUBLIC_ORIGIN
+    ? origin("CUED_PUBLIC_ORIGIN", env.CUED_PUBLIC_ORIGIN)
     : undefined;
-  const mediaKey = publicOrigin ? key("SHUCLIPS_LINK_KEY") : undefined;
+  const mediaKey = publicOrigin ? key("CUED_LINK_KEY") : undefined;
   if (mediaKey?.equals(tokenKey))
     throw new Error("Use separate encryption and link keys.");
   const credentials: Partial<Record<Platform, OAuthClient>> = {};
   for (const platform of platforms) {
-    const prefix = `SHUCLIPS_${platform.toUpperCase()}`;
+    const prefix = `CUED_${platform.toUpperCase()}`;
     const clientId = env[`${prefix}_CLIENT_ID`];
     const clientSecret = env[`${prefix}_CLIENT_SECRET`];
     if (platform === "instagram") {
-      const configId = env.SHUCLIPS_INSTAGRAM_CONFIG_ID?.trim();
+      const configId = env.CUED_INSTAGRAM_CONFIG_ID?.trim();
       if (clientId && clientSecret && configId)
         credentials.instagram = { platform, clientId, clientSecret, configId };
     } else if (clientId && clientSecret)
@@ -83,25 +83,23 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
         `Set both ${prefix}_CLIENT_ID and ${prefix}_CLIENT_SECRET.`,
       );
   }
-  const privatePort = port("SHUCLIPS_PORT", 7432);
+  const privatePort = port("CUED_PORT", 7432);
   const appOrigin = origin(
-    "SHUCLIPS_ORIGIN",
-    env.SHUCLIPS_ORIGIN ?? `http://127.0.0.1:${privatePort}`,
+    "CUED_ORIGIN",
+    env.CUED_ORIGIN ?? `http://127.0.0.1:${privatePort}`,
     true,
   );
   if (appOrigin === publicOrigin)
     throw new Error(
       "The public media origin must be separate from the private app origin.",
     );
-  const timeZone = env.SHUCLIPS_TIME_ZONE ?? "UTC";
+  const timeZone = env.CUED_TIME_ZONE ?? "UTC";
   new Intl.DateTimeFormat("en", { timeZone });
-  const data = resolve(env.SHUCLIPS_DATA ?? "data");
-  const ntfy = env.SHUCLIPS_NTFY_URL
-    ? new URL(env.SHUCLIPS_NTFY_URL)
-    : undefined;
+  const data = resolve(env.CUED_DATA ?? "data");
+  const ntfy = env.CUED_NTFY_URL ? new URL(env.CUED_NTFY_URL) : undefined;
   if (ntfy && (ntfy.protocol !== "https:" || ntfy.username || ntfy.password))
     throw new Error(
-      "SHUCLIPS_NTFY_URL must be an HTTPS topic URL without credentials.",
+      "CUED_NTFY_URL must be an HTTPS topic URL without credentials.",
     );
   return {
     apiToken,
@@ -112,21 +110,21 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     mediaKey,
     credentials,
     timeZone,
-    host: env.SHUCLIPS_BIND ?? "127.0.0.1",
-    publicHost: env.SHUCLIPS_PUBLIC_BIND ?? "127.0.0.1",
+    host: env.CUED_BIND ?? "127.0.0.1",
+    publicHost: env.CUED_PUBLIC_BIND ?? "127.0.0.1",
     port: privatePort,
-    publicPort: port("SHUCLIPS_PUBLIC_PORT", 7433),
+    publicPort: port("CUED_PUBLIC_PORT", 7433),
     database: `${data}/db/shuclips.db`,
     media: `${data}/media`,
-    migrations: env.SHUCLIPS_MIGRATIONS,
-    minFree: number("SHUCLIPS_MIN_FREE_MB", 1024) * MiB,
-    maxExport: number("SHUCLIPS_MAX_EXPORT_MB", 1024) * MiB,
-    originalDays: number("SHUCLIPS_ORIGINAL_DAYS", 7),
-    exportDays: number("SHUCLIPS_EXPORT_DAYS", 30),
-    lateMs: number("SHUCLIPS_LATE_MINUTES", 15) * 60_000,
-    dailyCap: number("SHUCLIPS_DAILY_CAP", 10),
+    migrations: env.CUED_MIGRATIONS,
+    minFree: number("CUED_MIN_FREE_MB", 1024) * MiB,
+    maxExport: number("CUED_MAX_EXPORT_MB", 1024) * MiB,
+    originalDays: number("CUED_ORIGINAL_DAYS", 7),
+    exportDays: number("CUED_EXPORT_DAYS", 30),
+    lateMs: number("CUED_LATE_MINUTES", 15) * 60_000,
+    dailyCap: number("CUED_DAILY_CAP", 10),
     ntfy,
-    ntfyToken: env.SHUCLIPS_NTFY_TOKEN,
+    ntfyToken: env.CUED_NTFY_TOKEN,
   };
 }
 

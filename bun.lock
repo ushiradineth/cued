@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "shuclips",
+      "name": "cued",
       "dependencies": {
         "@js-temporal/polyfill": "0.5.1",
         "drizzle-orm": "0.45.4",

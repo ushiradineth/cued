@@ -11,13 +11,13 @@ import { MediaStore } from "../src/media/store";
 import { createApp } from "../src/web/app";
 
 test("Queue shows real publish times, filters problems, and keeps row actions independent of selection", async () => {
-  const data = await mkdtemp(join(tmpdir(), "shuclips-queue-"));
+  const data = await mkdtemp(join(tmpdir(), "cued-queue-"));
   const config = loadConfig({
-    SHUCLIPS_DATA: data,
-    SHUCLIPS_API_TOKEN: "a".repeat(32),
-    SHUCLIPS_WORKER_TOKEN: "w".repeat(32),
-    SHUCLIPS_TOKEN_KEY: "11".repeat(32),
-    SHUCLIPS_TIME_ZONE: "Asia/Dubai",
+    CUED_DATA: data,
+    CUED_API_TOKEN: "a".repeat(32),
+    CUED_WORKER_TOKEN: "w".repeat(32),
+    CUED_TOKEN_KEY: "11".repeat(32),
+    CUED_TIME_ZONE: "Asia/Dubai",
   });
   const db = openDb(":memory:");
   try {

@@ -61,7 +61,7 @@ export function AppShell({
           <meta charset="utf-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1" />
           <meta name="color-scheme" content="light dark" />
-          <title>{page === "Queue" ? "shuclips" : `${title} · shuclips`}</title>
+          <title>{page === "Queue" ? "cued" : `${title} · cued`}</title>
           <link rel="stylesheet" href="/static/app.css" />
           {!signedOut && (
             <>
@@ -83,8 +83,8 @@ export function AppShell({
           </a>
           <header class="site-header">
             <div class="app-bar app-rail">
-              <a class="wordmark" href="/" aria-label="ShuClips home">
-                <Icon name="mark" /> shuclips
+              <a class="wordmark" href="/" aria-label="cued home">
+                <Icon name="mark" /> cued
               </a>
               {!signedOut && (
                 <nav class="app-nav" aria-label="Main">

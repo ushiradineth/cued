@@ -50,13 +50,13 @@ test("a fresh format library has no choices but a clip keeps its historical form
 });
 
 test("video formats are reusable copies and only a capable worker claims a custom render", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "shuclips-format-"));
+  const dir = await mkdtemp(join(tmpdir(), "cued-format-"));
   const db = openDb(":memory:");
   const config = loadConfig({
-    SHUCLIPS_DATA: dir,
-    SHUCLIPS_API_TOKEN: "a".repeat(32),
-    SHUCLIPS_WORKER_TOKEN: "w".repeat(32),
-    SHUCLIPS_TOKEN_KEY: "11".repeat(32),
+    CUED_DATA: dir,
+    CUED_API_TOKEN: "a".repeat(32),
+    CUED_WORKER_TOKEN: "w".repeat(32),
+    CUED_TOKEN_KEY: "11".repeat(32),
   });
   const media = new MediaStore(dir, 0);
   const { app } = createApp(db, config, media);
@@ -302,7 +302,7 @@ test("video formats are reusable copies and only a capable worker claims a custo
 });
 
 test("the custom export covers both sides and draws the centered overlay from the same frame", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "shuclips-format-media-"));
+  const dir = await mkdtemp(join(tmpdir(), "cued-format-media-"));
   try {
     const input = join(dir, "source.mp4"),
       output = join(dir, "output.mp4");

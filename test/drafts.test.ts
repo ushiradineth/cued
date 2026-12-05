@@ -15,13 +15,13 @@ const proof = (caption: string) =>
   createHash("sha256").update(caption).digest("hex");
 
 test("shared captions and templates update editable followers, not overrides or queued snapshots", async () => {
-  const data = await mkdtemp(join(tmpdir(), "shuclips-drafts-"));
+  const data = await mkdtemp(join(tmpdir(), "cued-drafts-"));
   const db = openDb(":memory:");
   const config = loadConfig({
-    SHUCLIPS_DATA: data,
-    SHUCLIPS_API_TOKEN: "a".repeat(32),
-    SHUCLIPS_WORKER_TOKEN: "w".repeat(32),
-    SHUCLIPS_TOKEN_KEY: "11".repeat(32),
+    CUED_DATA: data,
+    CUED_API_TOKEN: "a".repeat(32),
+    CUED_WORKER_TOKEN: "w".repeat(32),
+    CUED_TOKEN_KEY: "11".repeat(32),
   });
   const { app } = createApp(db, config, new MediaStore(data, 0));
   const headers = { Authorization: `Bearer ${config.apiToken}` };
@@ -222,7 +222,7 @@ test("shared captions and templates update editable followers, not overrides or 
 });
 
 test("old DBs keep distinct captions, post payloads, and approved renders on upgrade", async () => {
-  const data = await mkdtemp(join(tmpdir(), "shuclips-legacy-"));
+  const data = await mkdtemp(join(tmpdir(), "cued-legacy-"));
   const legacy = join(data, "migrations");
   const original = new URL("../src/db/migrations/", import.meta.url);
   const journal = await Bun.file(

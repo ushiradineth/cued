@@ -49,7 +49,7 @@ async function integratedLoudness(path: string) {
 }
 
 test("normalization raises a quiet track toward -16 LUFS only when enabled", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "shuclips-audio-"));
+  const dir = await mkdtemp(join(tmpdir(), "cued-audio-"));
   try {
     const input = join(dir, "original.mp4");
     const off = join(dir, "off.mp4");
@@ -68,7 +68,7 @@ test("normalization raises a quiet track toward -16 LUFS only when enabled", asy
 }, 30_000);
 
 test("normalization keeps silent audio quiet and does not add an audio stream", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "shuclips-audio-"));
+  const dir = await mkdtemp(join(tmpdir(), "cued-audio-"));
   try {
     const silent = join(dir, "silent.mp4");
     const silentOutput = join(dir, "silent-out.mp4");

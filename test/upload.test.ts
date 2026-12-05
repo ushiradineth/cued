@@ -18,13 +18,13 @@ test.each([
 ])(
   "%s uploads resume and produce a vertical MP4 export",
   async (extension, format, mime) => {
-    const data = await mkdtemp(join(tmpdir(), "shuclips-source-"));
+    const data = await mkdtemp(join(tmpdir(), "cued-source-"));
     const config = loadConfig({
-      SHUCLIPS_DATA: data,
-      SHUCLIPS_MIN_FREE_MB: "0",
-      SHUCLIPS_API_TOKEN: "a".repeat(32),
-      SHUCLIPS_WORKER_TOKEN: "w".repeat(32),
-      SHUCLIPS_TOKEN_KEY: "11".repeat(32),
+      CUED_DATA: data,
+      CUED_MIN_FREE_MB: "0",
+      CUED_API_TOKEN: "a".repeat(32),
+      CUED_WORKER_TOKEN: "w".repeat(32),
+      CUED_TOKEN_KEY: "11".repeat(32),
     });
     const db = openDb(":memory:");
     const media = new MediaStore(config.media, config.minFree);

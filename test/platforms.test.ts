@@ -54,7 +54,7 @@ function fixture(...replies: Reply[]) {
 }
 
 test("YouTube persists the session, uploads chunks, probes a lost final response and verifies privacy", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "shuclips-platform-"));
+  const dir = await mkdtemp(join(tmpdir(), "cued-platform-"));
   try {
     const { d, refs } = delivery({ privacy: "public", madeForKids: true });
     const chunk = 8 * 1024 * 1024;

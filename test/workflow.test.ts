@@ -20,20 +20,20 @@ import { createApp, createPublicMedia } from "../src/web/app";
 test("real CLI, HTTP and ffmpeg: ingest, review, re-render and dispatch pinned exports only when due", async () => {
   const dir = await mkdtemp(join(tmpdir(), "clips-test-"));
   const config = loadConfig({
-    SHUCLIPS_DATA: dir,
-    SHUCLIPS_MIN_FREE_MB: "0",
-    SHUCLIPS_API_TOKEN: "a".repeat(32),
-    SHUCLIPS_WORKER_TOKEN: "w".repeat(32),
-    SHUCLIPS_TOKEN_KEY: "11".repeat(32),
-    SHUCLIPS_LINK_KEY: "22".repeat(32),
-    SHUCLIPS_PUBLIC_ORIGIN: "https://media.example.invalid",
-    SHUCLIPS_YOUTUBE_CLIENT_ID: "fake-youtube",
-    SHUCLIPS_YOUTUBE_CLIENT_SECRET: "fake-youtube",
-    SHUCLIPS_INSTAGRAM_CLIENT_ID: "fake-instagram",
-    SHUCLIPS_INSTAGRAM_CLIENT_SECRET: "fake-instagram",
-    SHUCLIPS_INSTAGRAM_CONFIG_ID: "12345",
-    SHUCLIPS_TIKTOK_CLIENT_ID: "fake-tiktok",
-    SHUCLIPS_TIKTOK_CLIENT_SECRET: "fake-tiktok",
+    CUED_DATA: dir,
+    CUED_MIN_FREE_MB: "0",
+    CUED_API_TOKEN: "a".repeat(32),
+    CUED_WORKER_TOKEN: "w".repeat(32),
+    CUED_TOKEN_KEY: "11".repeat(32),
+    CUED_LINK_KEY: "22".repeat(32),
+    CUED_PUBLIC_ORIGIN: "https://media.example.invalid",
+    CUED_YOUTUBE_CLIENT_ID: "fake-youtube",
+    CUED_YOUTUBE_CLIENT_SECRET: "fake-youtube",
+    CUED_INSTAGRAM_CLIENT_ID: "fake-instagram",
+    CUED_INSTAGRAM_CLIENT_SECRET: "fake-instagram",
+    CUED_INSTAGRAM_CONFIG_ID: "12345",
+    CUED_TIKTOK_CLIENT_ID: "fake-tiktok",
+    CUED_TIKTOK_CLIENT_SECRET: "fake-tiktok",
   });
   const db = openDb(config.database);
   const media = new MediaStore(config.media, config.minFree);
@@ -73,8 +73,9 @@ test("real CLI, HTTP and ffmpeg: ingest, review, re-render and dispatch pinned e
       body: new URLSearchParams({ action: "links_on" }),
     });
     expect(crossSite.status).toBe(403);
-    const queuePage = await api("/");
-    expect(await queuePage.text()).toContain("<title>shuclips</title>");
+    const queueHtml = await (await api("/")).text();
+    expect(queueHtml).toContain("<title>cued</title>");
+    expect(queueHtml).toContain('href="/" aria-label="cued home"');
     const signIn = await fetch(new URL("/signin", http.url));
     const stylesheetPath = (await signIn.text()).match(
       /rel="stylesheet" href="([^"]+)"/,
@@ -135,7 +136,7 @@ test("real CLI, HTTP and ffmpeg: ingest, review, re-render and dispatch pinned e
     });
     expect(await partialUpload.json()).toEqual({ offset: partialSize });
 
-    const binary = Bun.env.SHUCLIPS_TEST_BINARY;
+    const binary = Bun.env.CUED_TEST_BINARY;
     const run = (command: "ctl" | "worker", args: string[] = []) =>
       Bun.spawn(
         binary
@@ -144,10 +145,10 @@ test("real CLI, HTTP and ffmpeg: ingest, review, re-render and dispatch pinned e
         {
           env: {
             ...process.env,
-            SHUCLIPS_URL: http.url.origin,
-            SHUCLIPS_API_TOKEN: config.apiToken,
-            SHUCLIPS_WORKER_TOKEN: config.workerToken,
-            SHUCLIPS_WORKER_TMP: dir,
+            CUED_URL: http.url.origin,
+            CUED_API_TOKEN: config.apiToken,
+            CUED_WORKER_TOKEN: config.workerToken,
+            CUED_WORKER_TMP: dir,
           },
           stdout: "pipe",
           stderr: "pipe",
@@ -164,7 +165,9 @@ test("real CLI, HTTP and ffmpeg: ingest, review, re-render and dispatch pinned e
     expect(id).toBe(uploadId);
     expect(getClip(db, id).sha256).toBe(digest);
     expect((await api(`/clips/${id}`)).status).toBe(200);
-    expect((await api("/calendar")).status).toBe(200);
+    const calendar = await api("/calendar");
+    expect(calendar.status).toBe(200);
+    expect(await calendar.text()).toContain("<title>Calendar · cued</title>");
     expect((await api("/system")).status).toBe(200);
     const retryUpload = run("ctl", ["add", clipFile]);
     expect(await retryUpload.exited).not.toBe(0);

@@ -77,7 +77,7 @@ function databaseBefore(root: string, lastMigration: number) {
 }
 
 test("0003 file upgrade keeps legacy title bytes, payloads, and fallback", () => {
-  const root = mkdtempSync(join(tmpdir(), "shuclips-metadata-"));
+  const root = mkdtempSync(join(tmpdir(), "cued-metadata-"));
   try {
     const title = "  Custom\r\n題🎥  ";
     const legacy = databaseBefore(root, 3);
@@ -163,7 +163,7 @@ test("0003 file upgrade keeps legacy title bytes, payloads, and fallback", () =>
 });
 
 test("0004 file upgrade leaves legacy text and templates alone until the author switches", () => {
-  const root = mkdtempSync(join(tmpdir(), "shuclips-caption-upgrade-"));
+  const root = mkdtempSync(join(tmpdir(), "cued-caption-upgrade-"));
   try {
     const old = databaseBefore(root, 4);
     try {

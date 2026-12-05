@@ -17,13 +17,13 @@ import { MediaStore } from "../src/media/store";
 import { createApp } from "../src/web/app";
 
 test("the editor snapshots audio per version and only a capable worker claims normalized jobs", async () => {
-  const data = await mkdtemp(join(tmpdir(), "shuclips-treatment-"));
+  const data = await mkdtemp(join(tmpdir(), "cued-treatment-"));
   const db = openDb(":memory:");
   const config = loadConfig({
-    SHUCLIPS_DATA: data,
-    SHUCLIPS_API_TOKEN: "a".repeat(32),
-    SHUCLIPS_WORKER_TOKEN: "w".repeat(32),
-    SHUCLIPS_TOKEN_KEY: "11".repeat(32),
+    CUED_DATA: data,
+    CUED_API_TOKEN: "a".repeat(32),
+    CUED_WORKER_TOKEN: "w".repeat(32),
+    CUED_TOKEN_KEY: "11".repeat(32),
   });
   const { app } = createApp(db, config, new MediaStore(data, 0));
   const now = Date.now() - 1000;
