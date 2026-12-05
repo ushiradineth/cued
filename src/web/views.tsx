@@ -18,6 +18,7 @@ import { FormatControls, type FormatChoices } from "./format-controls";
 import { WorkerIndicator } from "./worker-status";
 import type { WorkerStatus } from "./system-model";
 import { AppShell, Icon, PageHeading, type AppPage } from "./shell";
+import { SafeAreaPicker } from "./safe-area";
 import {
   canQueueRender,
   nextPostAt,
@@ -785,13 +786,11 @@ export function CopyFields({
   hashtags,
   captionName,
   hashtagsName,
-  legacy,
 }: {
   caption: string;
   hashtags: string;
   captionName: string;
   hashtagsName: string;
-  legacy: boolean;
 }) {
   return (
     <div class="stack copy-fields">
@@ -837,12 +836,6 @@ export function CopyFields({
         YouTube uses the caption as the title and hashtags as the description.
         TikTok and Instagram combine them.
       </p>
-      {legacy && (
-        <p class="muted copy-mapping">
-          This was saved before hashtags were separate. Saving below switches to
-          the new layout.
-        </p>
-      )}
     </div>
   );
 }
@@ -915,7 +908,6 @@ function SharedDraft({
           hashtags={submittedSharedHashtags ?? sharedHashtags ?? ""}
           captionName="sharedCaption"
           hashtagsName="sharedHashtags"
-          legacy={sharedHashtags === null}
         />
         <div class="toolbar">
           <Action value="save_shared" variant="primary">
@@ -1362,6 +1354,7 @@ export function ClipPreview({
   const posterFrame = frames.includes(2) ? 2 : frames[0];
   const poster =
     posterFrame === undefined ? undefined : `${path}/thumb/${posterFrame}`;
+  const canGuide = exportAvailable || poster !== undefined || canFormat;
   return (
     <section class="clip-players" aria-label="Video preview">
       <div class="clip-source">
@@ -1475,6 +1468,14 @@ export function ClipPreview({
               {clip.hasExport ? "Export unavailable" : "No export yet"}
             </span>
           )}
+          {canGuide && (
+            <span
+              class="safe-area-outline"
+              data-safe-area-outline=""
+              aria-hidden="true"
+              hidden
+            ></span>
+          )}
         </div>
         {exportAvailable && (
           <a
@@ -1486,6 +1487,7 @@ export function ClipPreview({
           </a>
         )}
       </div>
+      {canGuide && <SafeAreaPicker />}
     </section>
   );
 }
@@ -1656,9 +1658,7 @@ function ClipMedia({
               checked={clip.normalizeAudio}
               disabled={!canTreat}
             />
-            <p class="muted">
-              Applied on the next render. The original audio stays unchanged.
-            </p>
+            <p class="muted">Applied on the next render.</p>
           </div>
           <p class="muted">
             v{clip.version} · <Status value={clip.renderStatus} /> ·{" "}

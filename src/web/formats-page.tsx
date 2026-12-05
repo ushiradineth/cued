@@ -18,10 +18,7 @@ export function FormatsPage({
 }) {
   return (
     <Layout page="Formats">
-      <PageHeading
-        title="Video formats"
-        meta="Layouts for vertical clips. Edits don’t change existing clips or exports."
-      >
+      <PageHeading title="Video formats">
         {reference && (
           <a class="button" href={`/clips/${reference.clip.id}`}>
             <Icon name="back" /> Reference clip
@@ -91,14 +88,7 @@ export function FormatsPage({
         </div>
       ) : (
         <section class="stack library-empty">
-          <h2>
-            {formats.length ? "No reference clips" : "No saved formats yet"}
-          </h2>
-          <p>
-            {formats.length
-              ? "Upload a clip to preview and manage your saved formats."
-              : "Upload a clip to use as a preview for your first format."}
-          </p>
+          <h2>No reference clips</h2>
           <p>
             <a class="button" href="/">
               <Icon name="upload" /> Upload clips in Queue

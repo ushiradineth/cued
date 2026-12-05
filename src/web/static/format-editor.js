@@ -224,9 +224,7 @@ export function mountFormatEditor(form, media, changed = () => {}) {
       origin,
       [
         renamed ? `Saved on this clip as ${storedFormatName}.` : "",
-        adjusted
-          ? "Adjusted for this clip. The saved format is unchanged."
-          : "",
+        adjusted ? "Adjusted for this clip." : "",
       ]
         .filter(Boolean)
         .join(" "),

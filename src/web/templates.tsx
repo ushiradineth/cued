@@ -151,10 +151,7 @@ export function TemplatesPage({
     .parse(text("tiktok.privacy", tiktok?.preferences.privacy));
   return (
     <Layout page="Templates">
-      <PageHeading
-        title="Post templates"
-        meta="Reuse shared text and platform settings."
-      >
+      <PageHeading title="Post templates">
         {clip && (
           <a class="button" href={`/clips/${clip.id}#shared-draft`}>
             <Icon name="back" /> Back to clip
@@ -225,7 +222,6 @@ export function TemplatesPage({
               hashtags={text("hashtags", value?.hashtags)}
               captionName="caption"
               hashtagsName="hashtags"
-              legacy={legacy}
             />
             <div class="template-platforms">
               {platforms.map((platform) => {

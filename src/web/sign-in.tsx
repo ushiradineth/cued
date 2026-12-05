@@ -143,10 +143,7 @@ export function SignInPage({
     <AppShell signedOut>
       <main id="main" class="app-main app-rail sign-in" tabindex={-1}>
         <section class="sign-in-panel" aria-labelledby="sign-in-title">
-          <header>
-            <h1 id="sign-in-title">Sign in</h1>
-            <p class="muted">Use your dashboard password.</p>
-          </header>
+          <h1 id="sign-in-title">Sign in</h1>
           {error && (
             <p class="sign-in-error" role="alert">
               {error}

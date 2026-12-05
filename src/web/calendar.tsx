@@ -138,15 +138,11 @@ function AutofillPanel({
               {values.error}
             </p>
           )}
-          {result ? (
+          {result && (
             <p role="status">
               {result.through
                 ? `${result.clips} clips · ${result.count} posts through ${dayNumber.format(dateAt(result.through))}`
                 : "No approved drafts for the selected platforms."}
-            </p>
-          ) : (
-            <p class="muted">
-              Preview the dates before adding posts to the queue.
             </p>
           )}
           <div class="toolbar">

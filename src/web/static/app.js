@@ -454,6 +454,19 @@ for (const source of document.querySelectorAll("[data-text-source]")) {
 const treatment = document.querySelector("[data-treatment]");
 const mediaPanel = document.querySelector("[data-clip-media]");
 const preview = mediaPanel?.querySelector("[data-vertical-preview]");
+const guide = mediaPanel?.querySelector("[data-safe-area-select]");
+if (guide) {
+  const outline = mediaPanel.querySelector("[data-safe-area-outline]");
+  const note = mediaPanel.querySelector("[data-safe-area-note]");
+  const update = () => {
+    const { inset } = guide.selectedOptions[0].dataset;
+    outline.style.inset = inset ?? "";
+    outline.hidden = note.hidden = !inset;
+  };
+  guide.addEventListener("change", update);
+  mediaPanel.querySelector("[data-safe-area-controls]").hidden = false;
+  update();
+}
 const source = mediaPanel?.querySelector("[data-source-video]");
 const still = mediaPanel?.querySelector("[data-source-still]");
 if (source) {

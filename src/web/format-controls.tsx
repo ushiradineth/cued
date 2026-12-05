@@ -92,15 +92,13 @@ export function FormatControls({
       <input type="hidden" name="formatId" value={source?.id ?? ""} />
       {library && (
         <p class="muted" data-format-empty="" hidden={choices.length > 0}>
-          No saved formats yet. Adjust the layout below, then name it and save
-          it as a new format.
+          No saved formats yet.
         </p>
       )}
       {!library && !choices.length && !source && (
         <p class="muted">
           No saved formats.{" "}
-          <a href={`/formats?clip=${clipId}`}>Create a format</a> or adjust this
-          clip below.
+          <a href={`/formats?clip=${clipId}`}>Create a format</a>.
         </p>
       )}
       <div class="format-picker" hidden={!choices.length && !source}>
