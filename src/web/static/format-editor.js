@@ -48,7 +48,11 @@ function point(event, element, size) {
   };
 }
 
-export function mountFormatEditor(form, media, changed = () => {}) {
+export function mountFormatEditor(
+  form,
+  media,
+  { confirmAction, changed = () => {} },
+) {
   const tools = form.querySelector("[data-format-tools]");
   const canvas = media.querySelector("[data-format-canvas]");
   const ctx = canvas.getContext("2d");
@@ -527,9 +531,12 @@ export function mountFormatEditor(form, media, changed = () => {}) {
       const writesLayout = action === "save" || action === "update";
       if (
         deleting &&
-        !window.confirm(
-          "Delete this format? Clips and exports that used it won’t change.",
-        )
+        !(await confirmAction({
+          title: "Delete this format?",
+          detail: "Clips and exports that used it won’t change.",
+          label: "Delete format",
+          danger: true,
+        }))
       )
         return;
       if (writesLayout && !name.value.trim()) {

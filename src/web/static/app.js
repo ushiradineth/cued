@@ -53,34 +53,70 @@ function queueSelection(form) {
   return false;
 }
 
-document.addEventListener("submit", (event) => {
+function confirmAction({ title, detail, label, danger = false }) {
+  const dialog = document.querySelector("#action-confirmation");
+  if (dialog.open) return Promise.resolve(false);
+  dialog.querySelector("h2").textContent = title;
+  dialog.querySelector("p").textContent = detail;
+  const confirm = dialog.querySelector('[value="confirm"]');
+  confirm.textContent = label;
+  confirm.className = danger ? "danger-action" : "primary-action";
+  dialog.returnValue = "";
+  return new Promise((resolve) => {
+    dialog.addEventListener(
+      "close",
+      () => resolve(dialog.returnValue === "confirm"),
+      { once: true },
+    );
+    dialog.showModal();
+  });
+}
+const confirmedForms = new WeakSet();
+document.addEventListener("submit", async (event) => {
   const form = event.target;
-  if (form.matches("#queue-actions") && !queueSelection(form))
+  if (form.matches("#queue-actions") && !queueSelection(form)) {
     event.preventDefault();
-  if (
-    event.submitter?.matches("[data-confirm-publish]") &&
-    !window.confirm("Retry this post using its saved export?")
-  )
-    event.preventDefault();
-  if (
-    event.submitter?.matches("[data-confirm-purge]") &&
-    !window.confirm("Delete all files currently eligible for cleanup?")
-  )
-    event.preventDefault();
-  if (
-    event.submitter?.matches("[data-confirm-template-delete]") &&
-    !window.confirm(
-      "Delete this template? Existing drafts and posts won’t change.",
-    )
-  )
-    event.preventDefault();
-  if (
-    form.matches("[data-template-apply]") &&
-    !window.confirm(
-      "Apply this template to the editable drafts on this clip? Queued and published posts won’t change.",
-    )
-  )
-    event.preventDefault();
+    return;
+  }
+  if (event.defaultPrevented || confirmedForms.has(form)) return;
+  const submitter = event.submitter;
+  let confirmation;
+  if (submitter?.matches("[data-confirm-publish]")) {
+    confirmation = {
+      title: "Retry this post?",
+      detail: "This sends the saved export.",
+      label: "Retry",
+    };
+  } else if (submitter?.matches("[data-confirm-purge]")) {
+    confirmation = {
+      title: "Delete eligible files?",
+      detail: "This permanently deletes the files eligible for cleanup.",
+      label: "Delete files",
+      danger: true,
+    };
+  } else if (submitter?.matches("[data-confirm-template-delete]")) {
+    confirmation = {
+      title: "Delete this template?",
+      detail: "Existing drafts and posts won’t change.",
+      label: "Delete template",
+      danger: true,
+    };
+  } else if (form.matches("[data-template-apply]")) {
+    confirmation = {
+      title: "Apply this template?",
+      detail: "This updates the editable drafts on this clip.",
+      label: "Apply template",
+    };
+  }
+  if (!confirmation) return;
+  event.preventDefault();
+  if (!(await confirmAction(confirmation)) || !form.isConnected) return;
+  confirmedForms.add(form);
+  try {
+    form.requestSubmit(submitter ?? undefined);
+  } finally {
+    confirmedForms.delete(form);
+  }
 });
 
 let goUntil = 0;
@@ -499,7 +535,9 @@ const formatLibrary = document.querySelector("[data-format-library]");
 if (formatLibrary) {
   import("/static/format-editor.js")
     .then(({ mountFormatEditor }) =>
-      mountFormatEditor(formatLibrary, mediaPanel).setActive(true),
+      mountFormatEditor(formatLibrary, mediaPanel, { confirmAction }).setActive(
+        true,
+      ),
     )
     .catch(() => {
       formatLibrary.querySelector("[data-format-load-error]").hidden = false;
@@ -579,7 +617,10 @@ if (treatment && mediaPanel) {
   if (treatment.querySelector("[data-format-tools]")) {
     import("/static/format-editor.js")
       .then(({ mountFormatEditor }) => {
-        formatEditor = mountFormatEditor(treatment, mediaPanel, redrawCrop);
+        formatEditor = mountFormatEditor(treatment, mediaPanel, {
+          confirmAction,
+          changed: redrawCrop,
+        });
         redrawCrop();
       })
       .catch(() => {

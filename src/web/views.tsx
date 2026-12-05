@@ -93,6 +93,26 @@ export function Layout({
         {children}
       </main>
       <ShortcutDialog />
+      <dialog
+        id="action-confirmation"
+        aria-labelledby="action-confirmation-title"
+        aria-describedby="action-confirmation-detail"
+      >
+        <header class="dialog-header">
+          <h2 id="action-confirmation-title"></h2>
+        </header>
+        <div class="dialog-content stack">
+          <p id="action-confirmation-detail"></p>
+          <form class="toolbar dialog-actions" method="dialog">
+            <button type="submit" value="cancel" autofocus>
+              Cancel
+            </button>
+            <button type="submit" value="confirm" class="primary-action">
+              Confirm
+            </button>
+          </form>
+        </div>
+      </dialog>
     </AppShell>
   );
 }
