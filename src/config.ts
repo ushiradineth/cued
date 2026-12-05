@@ -114,7 +114,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     publicHost: env.CUED_PUBLIC_BIND ?? "127.0.0.1",
     port: privatePort,
     publicPort: port("CUED_PUBLIC_PORT", 7433),
-    database: `${data}/db/shuclips.db`,
+    database: `${data}/db/cued.db`,
     media: `${data}/media`,
     migrations: env.CUED_MIGRATIONS,
     minFree: number("CUED_MIN_FREE_MB", 1024) * MiB,

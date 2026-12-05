@@ -55,18 +55,46 @@ export function createDashboardSession(
   now = Date.now,
 ) {
   const secure = new URL(appOrigin).protocol === "https:";
-  const cookieName = secure ? "__Host-shuclips_session" : "shuclips_session";
+  const cookieName = secure ? "__Host-cued_session" : "cued_session";
+  const legacyCookieName = secure
+    ? "__Host-shuclips_session"
+    : "shuclips_session";
   const cookieOptions = {
     path: "/",
     httpOnly: true,
     sameSite: "Lax",
     secure,
   } as const;
-  const key = createHmac("sha256", apiToken)
-    .update(`shuclips/dashboard-session/v1\0${appOrigin}`)
-    .digest();
-  const signature = (payload: string) =>
+  const signingKey = (namespace: string) =>
+    createHmac("sha256", apiToken)
+      .update(`${namespace}\0${appOrigin}`)
+      .digest();
+  const key = signingKey("cued/dashboard-session/v1");
+  const legacyKey = signingKey("shuclips/dashboard-session/v1");
+  const signature = (key: Buffer, payload: string) =>
     createHmac("sha256", key).update(payload).digest("base64url");
+  const seconds = () => Math.floor(now() / 1000);
+  function validExpiry(
+    value: string | undefined,
+    key: Buffer,
+    current: number,
+  ) {
+    if (!value || !/^v1\.\d{1,12}\.[\w-]{22}\.[\w-]{43}$/.test(value)) return;
+    const [version, expiry, nonce, mac] = value.split(".");
+    const expires = Number(expiry);
+    if (current >= expires || expires > current + sessionTtlSeconds) return;
+    const expected = signature(key, `${version}.${expiry}.${nonce}`);
+    if (timingSafeEqual(Buffer.from(mac), Buffer.from(expected)))
+      return expires;
+  }
+  function issue(c: Context, expiry: number, current: number) {
+    const nonce = randomBytes(16).toString("base64url");
+    const payload = `v1.${expiry}.${nonce}`;
+    setCookie(c, cookieName, `${payload}.${signature(key, payload)}`, {
+      ...cookieOptions,
+      maxAge: expiry - current,
+    });
+  }
   const expectedPassword = digest(apiToken);
   let failures = 0;
   let resetAt = 0;
@@ -102,32 +130,31 @@ export function createDashboardSession(
     },
 
     hasSession(c: Context): boolean {
+      const current = seconds();
       const value = getCookie(c, cookieName);
-      if (!value || !/^v1\.\d{1,12}\.[\w-]{22}\.[\w-]{43}$/.test(value))
-        return false;
-
-      const [version, expiry, nonce, mac] = value.split(".");
-      const expected = signature(`${version}.${expiry}.${nonce}`);
-      const valid = timingSafeEqual(Buffer.from(mac), Buffer.from(expected));
-      const current = Math.floor(now() / 1000);
-      const expires = Number(expiry);
-      return (
-        valid && current < expires && expires <= current + sessionTtlSeconds
+      if (value !== undefined)
+        return validExpiry(value, key, current) !== undefined;
+      const expiry = validExpiry(
+        getCookie(c, legacyCookieName),
+        legacyKey,
+        current,
       );
+      if (expiry === undefined) return false;
+      if (c.req.method === "GET" || c.req.method === "HEAD") {
+        issue(c, expiry, current);
+        deleteCookie(c, legacyCookieName, cookieOptions);
+      }
+      return true;
     },
 
     setSession(c: Context): void {
-      const expiry = Math.floor(now() / 1000) + sessionTtlSeconds;
-      const nonce = randomBytes(16).toString("base64url");
-      const payload = `v1.${expiry}.${nonce}`;
-      setCookie(c, cookieName, `${payload}.${signature(payload)}`, {
-        ...cookieOptions,
-        maxAge: sessionTtlSeconds,
-      });
+      const current = seconds();
+      issue(c, current + sessionTtlSeconds, current);
     },
 
     clearSession(c: Context): void {
       deleteCookie(c, cookieName, cookieOptions);
+      deleteCookie(c, legacyCookieName, cookieOptions);
     },
   };
 }

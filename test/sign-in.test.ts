@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { createHmac } from "node:crypto";
 import { Hono } from "hono";
 import {
   createDashboardSession,
@@ -9,6 +10,43 @@ import {
 
 const appOrigin = "https://clips.example.test";
 const apiToken = "api-token-fixture-not-a-live-credential";
+
+test("migrates an existing session without extending its expiry", async () => {
+  let time = 1_800_000_000_000;
+  const expiry = time / 1000 + 120;
+  const payload = `v1.${expiry}.${Buffer.alloc(16).toString("base64url")}`;
+  const key = createHmac("sha256", apiToken)
+    .update(`shuclips/dashboard-session/v1\0${appOrigin}`)
+    .digest();
+  const mac = createHmac("sha256", key).update(payload).digest("base64url");
+  const legacy = `__Host-shuclips_session=${payload}.${mac}`;
+  const app = fixture({ now: () => time });
+  const accepted = await app.request("/private", {
+    headers: { Cookie: legacy },
+  });
+  expect(accepted.status).toBe(200);
+  const cookies = accepted.headers.getSetCookie();
+  expect(cookies[0]).toStartWith(`__Host-cued_session=v1.${expiry}.`);
+  expect(cookies[0]).toContain("Max-Age=120");
+  expect(cookies[1]).toStartWith("__Host-shuclips_session=;");
+  const Cookie = cookies[0].split(";", 1)[0];
+  expect((await app.request("/private", { headers: { Cookie } })).status).toBe(
+    200,
+  );
+  const renamedLegacy = legacy.replace("shuclips", "cued");
+  expect(
+    (await app.request("/private", { headers: { Cookie: renamedLegacy } }))
+      .status,
+  ).toBe(401);
+  time += 120_000;
+  for (const expired of [legacy, Cookie]) {
+    const response = await app.request("/private", {
+      headers: { Cookie: expired },
+    });
+    expect(response.status).toBe(401);
+    expect(response.headers.getSetCookie()).toEqual([]);
+  }
+});
 
 function fixture({
   origin = appOrigin,
@@ -93,7 +131,7 @@ test("signs a fresh, expiring cookie without exposing the API token", async () =
   const issued = await app.request("/start", { method: "POST", headers });
   const cookie = issued.headers.get("Set-Cookie") ?? "";
   const Cookie = cookie.split(";", 1)[0];
-  expect(cookie).toStartWith("__Host-shuclips_session=");
+  expect(cookie).toStartWith("__Host-cued_session=");
   for (const flag of [
     "Path=/",
     "HttpOnly",
@@ -111,11 +149,7 @@ test("signs a fresh, expiring cookie without exposing the API token", async () =
   const next = await app.request("/start", { method: "POST", headers });
   expect(next.headers.get("Set-Cookie")).not.toBe(cookie);
   const tampered = Cookie.slice(0, -1) + (Cookie.endsWith("A") ? "B" : "A");
-  for (const bad of [
-    tampered,
-    `${Cookie}%0A`,
-    "__Host-shuclips_session=untrusted",
-  ])
+  for (const bad of [tampered, `${Cookie}%0A`, "__Host-cued_session=untrusted"])
     expect(
       (await app.request("/private", { headers: { Cookie: bad } })).status,
     ).toBe(401);
@@ -148,7 +182,10 @@ test("accepts only the configured Origin and expires the same host-only cookie o
     headers: { Origin: appOrigin },
   });
   const cookie = cleared.headers.get("Set-Cookie") ?? "";
-  expect(cookie).toStartWith("__Host-shuclips_session=;");
+  expect(cookie).toStartWith("__Host-cued_session=;");
+  expect(cleared.headers.getSetCookie()[1]).toStartWith(
+    "__Host-shuclips_session=;",
+  );
   for (const flag of [
     "Path=/",
     "HttpOnly",
@@ -167,7 +204,7 @@ test("uses a compatible session cookie for local HTTP development", async () => 
     headers: { Origin: origin },
   });
   const cookie = issued.headers.get("Set-Cookie") ?? "";
-  expect(cookie).toStartWith("shuclips_session=");
+  expect(cookie).toStartWith("cued_session=");
   expect(cookie).not.toContain("Secure");
   const Cookie = cookie.split(";", 1)[0];
   expect((await app.request("/private", { headers: { Cookie } })).status).toBe(

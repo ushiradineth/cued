@@ -1,4 +1,6 @@
 import { eq, gte } from "drizzle-orm";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { loadConfig } from "../config";
 import { openDb } from "../db/client";
 import { posts } from "../db/schema";
@@ -13,6 +15,11 @@ import { createApp, createPublicMedia } from "../web/app";
 
 export async function main() {
   const config = loadConfig();
+  const legacyDb = join(dirname(config.database), "shuclips.db");
+  if ([legacyDb, `${legacyDb}-wal`, `${legacyDb}-shm`].some(existsSync))
+    throw new Error(
+      "Stop Cued and migrate db/shuclips.db to db/cued.db before starting.",
+    );
   const db = openDb(config.database, config.migrations);
   const media = new MediaStore(config.media, config.minFree);
   const vault = new AccountVault(db, config);
