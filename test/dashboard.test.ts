@@ -135,7 +135,6 @@ test("Auto-fill preview leaves posts and jobs untouched; apply uses cadence and 
         }),
       })
       .run();
-    await f.post("/ui/system", { action: "pause" });
     await f.post("/ui/system", { action: "links_on" });
     const date = plusDays(localDate(Date.now(), f.config.timeZone), 2);
     const fields = [
@@ -205,8 +204,6 @@ test("System reads connected scope metadata without exposing tokens and keeps it
     expect(initial).toContain('action="/oauth/youtube/start"');
     expect(initial).not.toContain("do-not-render-this-token");
     expect(initial).not.toContain(f.config.apiToken);
-    expect((await f.post("/ui/system", { action: "pause" })).status).toBe(303);
-    expect((await state()).paused).toBe(true);
     expect((await f.post("/ui/system", { action: "links_on" })).status).toBe(
       303,
     );
@@ -243,7 +240,6 @@ test("Clip Detail reviews the saved caption before Publish Now and keeps errors 
       scopes: ["youtube.upload"],
       expiresAt: Date.now() + 60_000,
     });
-    await f.post("/ui/system", { action: "pause" });
     const draft = await f.post(target, {
       action: "caption",
       title: "Dust II clutch",

@@ -10,6 +10,7 @@ import { getPost } from "../src/domain/posts";
 import { localDateTime } from "../src/domain/time";
 import { AccountVault } from "../src/jobs/accounts";
 import { Publisher } from "../src/jobs/publisher";
+import { setSetting } from "../src/jobs/settings";
 import { signedPath } from "../src/media/links";
 import { CHUNK_SIZE, MediaStore, sha256 } from "../src/media/store";
 import { PlatformError, type Adapter } from "../src/platforms/types";
@@ -69,7 +70,7 @@ test("real CLI, HTTP and ffmpeg: ingest, review, re-render and dispatch pinned e
         Authorization: `Bearer ${config.apiToken}`,
         Origin: "https://elsewhere.invalid",
       },
-      body: new URLSearchParams({ action: "pause" }),
+      body: new URLSearchParams({ action: "links_on" }),
     });
     expect(crossSite.status).toBe(403);
     const queuePage = await api("/");
@@ -333,6 +334,7 @@ test("real CLI, HTTP and ffmpeg: ingest, review, re-render and dispatch pinned e
         },
       },
     };
+    setSetting(db, "paused", "on");
     const publisher = new Publisher(deps);
     expect(await publisher.one()).toBe(false);
     now = planned;

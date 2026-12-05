@@ -66,7 +66,7 @@ export const actionSchema = z.discriminatedUnion("action", [
     ...postKey,
     url: z.url().max(4000),
   }),
-  z.object({ action: z.enum(["pause", "resume", "links_on", "links_off"]) }),
+  z.object({ action: z.enum(["links_on", "links_off"]) }),
   z.object({ action: z.literal("purge"), dryRun: z.boolean() }),
 ]);
 export type Action = z.input<typeof actionSchema>;

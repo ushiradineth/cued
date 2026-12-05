@@ -29,7 +29,7 @@ const help = `Usage: shuclips ctl <command>
   move <post-id> --when YYYY-MM-DDTHH:mm
   retry|cancel|manual <clip-id> --platform PLATFORM
   resolve <clip-id> --platform PLATFORM --posted URL
-  pause|resume|links-on|links-off
+  links-on|links-off
   purge [--dry-run]
 
 PLATFORM is youtube, tiktok, or instagram. Schedule and publish default to all three.
@@ -529,19 +529,12 @@ async function run(args: string[]) {
         }),
       );
     }
-    case "pause":
-    case "resume":
     case "links-on":
     case "links-off":
       none(parse({}).positionals);
       return output(
         await action({
-          action:
-            command === "links-on"
-              ? "links_on"
-              : command === "links-off"
-                ? "links_off"
-                : command,
+          action: command === "links-on" ? "links_on" : "links_off",
         }),
       );
     case "purge": {

@@ -63,7 +63,6 @@ export class Publisher {
   async one() {
     const { db, config, media, vault, adapters, notify } = this.deps;
     const now = this.clock();
-    if (getSetting(db, "paused") === "on") return false;
     const job = claim(db, "publish", this.owner, now, PUBLISH_LEASE_MS);
     if (!job) return false;
     const token = job.leaseToken!;

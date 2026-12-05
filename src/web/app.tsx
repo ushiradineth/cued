@@ -322,7 +322,6 @@ export function createApp(
       }),
       worker: latestWorker(),
       free: media.freeBytes(),
-      paused: getSetting(db, "paused") === "on",
       publicLinks: linksActive(db, config),
       publicConfigured: !!config.publicOrigin,
       timeZone: config.timeZone,
@@ -392,10 +391,6 @@ export function createApp(
         break;
       case "cancel":
         schedule.cancel(a.id, a.platform);
-        break;
-      case "pause":
-      case "resume":
-        setSetting(db, "paused", a.action === "pause" ? "on" : "off");
         break;
       case "links_on":
       case "links_off":
@@ -690,7 +685,6 @@ export function createApp(
             confirmation={{
               post,
               accountName,
-              paused: getSetting(db, "paused") === "on",
               when:
                 operation === "schedule_preview"
                   ? z.string().min(1).parse(form.get("when"))

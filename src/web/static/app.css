@@ -740,6 +740,9 @@ kbd {
   justify-content: end;
 }
 .queue-row-actions :is(a, button) {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1.25;
   font-size: 0.76rem;
   min-block-size: 1.65rem;
   padding: 0.12rem 0.16rem;
@@ -982,7 +985,6 @@ kbd {
   gap: 0.65rem;
   margin-block-end: 1rem;
 }
-.copy-fields .copy-mapping,
 .field-optional {
   font-size: 0.81rem;
 }

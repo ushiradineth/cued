@@ -36,7 +36,6 @@ type SystemProps = ReturnType<typeof systemJobs> &
     totals: ReturnType<typeof queueCounts>;
     free: number;
     total: number;
-    paused: boolean;
     publicLinks: boolean;
     message?: string | undefined;
     cleanup?: ReturnType<typeof purge> | undefined;
@@ -231,7 +230,6 @@ export function SystemPage({
   active,
   totals,
   jobs,
-  paused,
   free,
   total,
   publicLinks,
@@ -314,7 +312,6 @@ export function SystemPage({
           )}
         </SystemSection>
         <SystemSection name="Queue" id="queue">
-          {paused && <p class="system-warn">Publishing paused</p>}
           <Table
             label="Queue counts"
             columns={["Type", "Queued", "Running", "Failed"]}

@@ -54,7 +54,6 @@ export type ClipProps = {
     | {
         post: PostView;
         accountName?: string | undefined;
-        paused: boolean;
         when?: string | undefined;
       }
     | undefined;
@@ -824,18 +823,10 @@ export function CopyFields({
           autocapitalize="none"
           spellcheck={false}
           autocomplete="off"
-          aria-describedby="hashtag-hint"
         >
           {textareaContent(hashtags)}
         </textarea>
-        <small class="muted" id="hashtag-hint">
-          Separate tags with spaces, like #overwatch #ranked.
-        </small>
       </label>
-      <p class="muted copy-mapping">
-        YouTube uses the caption as the title and hashtags as the description.
-        TikTok and Instagram combine them.
-      </p>
     </div>
   );
 }
@@ -1728,7 +1719,6 @@ function PublishConfirmation({
   clip,
   post,
   accountName,
-  paused,
   when,
 }: NonNullable<ClipProps["confirmation"]> & { clip: ClipSummary }) {
   const platform = platformNames[post.platform];
@@ -1756,12 +1746,6 @@ function PublishConfirmation({
           {privacy && ` · ${privacyNames[privacy] ?? privacy}`}
         </p>
         {when && <p>{when.replace("T", " ")}</p>}
-        {paused && (
-          <p class="muted">
-            Publishing is paused. This adds the post to the queue without
-            sending it.
-          </p>
-        )}
         {post.platform === "tiktok" && (
           <p>
             By confirming, you agree to the <TikTokMusicLink /> for this post.
