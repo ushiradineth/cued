@@ -1,18 +1,20 @@
-# shuclips
+# cued
 
-Upload already-cut gameplay clips (MP4, MOV, or MKV), review a vertical MP4 export, and publish to YouTube Shorts, TikTok, and Instagram Reels. A macOS worker does the video conversion; the server stores files, runs the calendar, and publishes even while the Mac sleeps.
+cued turns gameplay clips you've already cut into vertical MP4s. Keep the whole frame, crop to fill 9:16, or reuse a saved layout. Review and approve the export before scheduling it for YouTube Shorts, TikTok, or Instagram Reels. Your server stores the clips and runs the posting calendar; an FFmpeg worker renders the video.
+
+You don't need a social account to render and review. [Direct publishing](#connect-publishing-accounts) requires an eligible developer app and account. If it isn't available, download the MP4 and post it yourself.
+
+[Project site](https://cued.ushira.com/)
 
 ## Run locally
 
-You need [Bun](https://bun.com/) 1.3.13 or later, plus `ffmpeg` and `ffprobe` on `PATH`.
+You need [Bun](https://bun.com/) 1.3.13 or later, plus `ffmpeg` and `ffprobe` on `PATH`. Run both the server and worker on the same machine for this setup.
 
-1. Run `bun install --frozen-lockfile`. Copy `.env.example` to `.env`, restrict it to your user (`chmod 600 .env`), and fill the three required secrets. Generate each separately with `openssl rand -hex 32`.
-2. Run `bun run start`. Open `http://127.0.0.1:7432` and sign in as `admin` with `SHUCLIPS_API_TOKEN` as the password. The sign-in form works with password managers; the CLI and worker still use their own tokens.
-3. In a second terminal, run `bun run worker`. Drop videos on Queue or choose files. **Blur fit** keeps the whole frame and HUD; **Crop** fills 9:16. **Normalize volume** is on for new clips. Saving a changed treatment creates a new export without touching the source. Exports keep the first audio track, if present, and the source frame rate up to 60 fps. Existing export versions retain their original audio treatment.
-4. Review and approve the export. Enter a **Caption** and optional **Hashtags** on the clip or reuse them from **Templates**. YouTube uses the caption as the title and hashtags as the description. TikTok and Instagram put the hashtags below the caption. Keep platform-specific text and settings under each platform. Use **Duplicate template** to copy a saved template without changing it.
-5. A template can confirm TikTok music usage for Calendar auto-fill. Only reuse a template with that box checked when the clip’s music is covered. Scheduling or publishing a single TikTok post still asks for confirmation. Queued and published posts keep their saved text, settings, and export.
+1. Run `bun install --frozen-lockfile`. Copy `.env.example` to `.env`, restrict it to your user (`chmod 600 .env`), and set `SHUCLIPS_API_TOKEN`, `SHUCLIPS_WORKER_TOKEN`, and `SHUCLIPS_TOKEN_KEY`. Generate each value separately with `openssl rand -hex 32`.
+2. Run `bun run start`. Open `http://127.0.0.1:7432` and sign in as `admin` with `SHUCLIPS_API_TOKEN` as the password.
+3. In a second terminal, run `bun run worker`. Upload an MP4, MOV, or MKV in **Queue**. When the render finishes, open the clip to watch the vertical MP4.
 
-The server starts uploading at the slot in `SHUCLIPS_TIME_ZONE`; platform processing determines when the post becomes visible. By default, an unstarted slot missed by more than 15 minutes waits for a retry. Changing a treatment does not replace an export already scheduled. For unknown publish outcomes, verify the platform first and record the post URL in Clip. Automatic retries do not send a second final publish request when the first may have landed.
+**Blur fit** keeps the whole frame and HUD; **Crop** fills 9:16. **Normalize volume** is on for new clips. Saving a changed treatment creates a new export without touching the source. Exports keep the first audio track, if present, and the source frame rate up to 60 fps. Existing export versions retain their original audio treatment.
 
 ### Reuse a video layout
 
@@ -44,6 +46,13 @@ If an account cannot auto-publish, **Mark for manual posting** pins the export f
 
 In Development mode, test with a Meta app role. To connect accounts outside the app's roles, Meta requires Live mode and Advanced Access through App Review.
 
+## Prepare and schedule a post
+
+1. Review and approve the export. Enter a **Caption** and optional **Hashtags** on the clip or reuse them from **Templates**. YouTube uses the caption as the title and hashtags as the description. TikTok and Instagram put the hashtags below the caption. Keep platform-specific text and settings under each platform. Use **Duplicate template** to copy a saved template without changing it.
+2. Choose when to post. A template can confirm TikTok music usage for Calendar auto-fill. Only reuse a template with that box checked when the clip’s music is covered. Scheduling or publishing a single TikTok post still asks for confirmation. Queued and published posts keep their saved text, settings, and export.
+
+The server starts uploading at the slot in `SHUCLIPS_TIME_ZONE`; platform processing determines when the post becomes visible. By default, an unstarted slot missed by more than 15 minutes waits for a retry. Changing a treatment does not replace an export already scheduled. For unknown publish outcomes, verify the platform first and record the post URL in Clip. Automatic retries do not send a second final publish request when the first may have landed.
+
 ## Use the CLI
 
 `bun run ctl --help` lists commands. The CLI uses `SHUCLIPS_API_TOKEN` and `SHUCLIPS_URL` (defaults to `http://127.0.0.1:7432`). The compiled binaries expose the same commands under `shuclips ctl`.
@@ -58,7 +67,7 @@ bun run ctl purge --dry-run
 ```
 
 ## Deploy on two machines
-On shupi, Nix pins the app revision and builds the Docker image on the host. From the current Nix configuration, `just deploy-dry shupi` checks the change and `just deploy shupi` applies it. No local image tarball or Downloads files are required. If the pin is the only host change, only ShuClips restarts.
+On shupi, Nix pins the app revision and builds the Docker image on the host. From the current Nix configuration, `just deploy-dry shupi` checks the change and `just deploy shupi` applies it. No local image tarball or Downloads files are required. If the pin is the only host change, only the app restarts.
 
 
 1. Run `just release` to produce Linux ARM64 and macOS ARM64 bundles under `dist/`. Start a server with `shuclips server`, a Mac worker with `shuclips worker`, and a CLI with `shuclips ctl`. For a standalone server bundle, set `SHUCLIPS_MIGRATIONS` to the absolute path of the included `src/db/migrations` directory.
