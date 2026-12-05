@@ -45,6 +45,7 @@ import {
 } from "../domain/formats";
 import {
   deletePostTemplate,
+  duplicatePostTemplate,
   getPost,
   getPostTemplate,
   listPostTemplates,
@@ -54,6 +55,7 @@ import {
   templateFromClip,
 } from "../domain/posts";
 import {
+  hashtagsText,
   sharedCaptionText,
   sharedTitleText,
   templateName,
@@ -430,7 +432,7 @@ export function createApp(
       clip,
       posts: postViews(db, id),
       sharedCaption: record.sharedCaption,
-      sharedTitle: record.sharedTitle,
+      sharedHashtags: record.sharedHashtags,
       layout: record.layout,
       formats,
       formatSource: displayedFormat(
@@ -561,7 +563,13 @@ export function createApp(
         active={active}
         value={value}
         templates={listPostTemplates(db)}
-        notice={c.req.query("saved") === "1" ? "Template saved." : undefined}
+        notice={
+          c.req.query("copied") === "1"
+            ? "Template duplicated."
+            : c.req.query("saved") === "1"
+              ? "Template saved."
+              : undefined
+        }
       />,
     );
   });
@@ -717,6 +725,9 @@ export function createApp(
         case "save_shared":
           schedule.saveSharedDraft(id, {
             caption: sharedCaptionText.parse(form.get("sharedCaption")),
+            hashtags: hashtagsText
+              .optional()
+              .parse(form.get("sharedHashtags") ?? undefined),
             title: sharedTitleText
               .optional()
               .parse(form.get("sharedTitle") ?? undefined),
@@ -736,7 +747,7 @@ export function createApp(
           {...data}
           platform={platform}
           submittedSharedCaption={form.get("sharedCaption") ?? undefined}
-          submittedSharedTitle={form.get("sharedTitle") ?? undefined}
+          submittedSharedHashtags={form.get("sharedHashtags") ?? undefined}
           draftError={failure.text}
         />,
         failure.status,
@@ -762,6 +773,10 @@ export function createApp(
         deletePostTemplate(db, active);
         return c.redirect(templatePageUrl(id), 303);
       }
+      if (form.get("action") === "duplicate" && active) {
+        const copy = duplicatePostTemplate(db, active);
+        return c.redirect(templatePageUrl(id, copy, "copied"), 303);
+      }
       if (form.get("action") !== "save")
         throw new Problem("Choose a template action.");
       const fields = readTemplateForm(
@@ -769,7 +784,7 @@ export function createApp(
         active ? getPostTemplate(db, active).title : "",
       );
       savePostTemplate(db, fields, active);
-      return c.redirect(templatePageUrl(id, fields.name, true), 303);
+      return c.redirect(templatePageUrl(id, fields.name, "saved"), 303);
     } catch (issue) {
       const failure = formIssue(issue);
       const templates = listPostTemplates(db);
@@ -796,7 +811,7 @@ export function createApp(
       const action = formatAction.parse(await parseJson(c));
       return c.json(
         writeVideoFormat(db, clip, action),
-        action.action === "save" ? 201 : 200,
+        action.action === "save" || action.action === "duplicate" ? 201 : 200,
       );
     } catch (issue) {
       const failure = formIssue(issue);

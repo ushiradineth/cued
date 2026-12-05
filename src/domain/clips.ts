@@ -64,7 +64,11 @@ export function addClip(db: Db, value: typeof clips.$inferInsert, now: number) {
     (tx) => {
       const clip = tx
         .insert(clips)
-        .values({ ...value, normalizeAudio: value.normalizeAudio ?? true })
+        .values({
+          sharedHashtags: "",
+          ...value,
+          normalizeAudio: value.normalizeAudio ?? true,
+        })
         .returning()
         .get()!;
       for (const platform of platforms) {

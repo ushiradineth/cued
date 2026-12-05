@@ -36,8 +36,8 @@ test("the private libraries create presets while clips only apply them", async (
       body: new URLSearchParams({
         action: "save",
         name: "Ranked clips",
-        title: "The final round",
-        caption: "Shared #ranked",
+        caption: "The final round",
+        hashtags: "ranked",
         "youtube.text": "shared",
         "youtube.privacy": "unlisted",
       }),
@@ -89,7 +89,8 @@ test("the private libraries create presets while clips only apply them", async (
         })
       ).status,
     ).toBe(303);
-    expect(getClip(db, id).sharedCaption).toBe("Shared #ranked");
+    expect(getClip(db, id).sharedCaption).toBe("The final round");
+    expect(getClip(db, id).sharedHashtags).toBe("#ranked");
     expect(getPost(db, id, "youtube").title).toBe("The final round");
   } finally {
     db.$client.close();

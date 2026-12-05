@@ -435,7 +435,7 @@ function updateLength(input) {
     length > Number(counter.dataset.limit),
   );
 }
-platformSection?.addEventListener("input", (event) => {
+document.addEventListener("input", (event) => {
   if (event.target.matches("input[id], textarea[id]"))
     updateLength(event.target);
 });

@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { defaultPostOptions } from "../domain/post-defaults";
 import {
+  hashtagsText,
   sharedCaptionLimit,
   sharedCaptionText,
   sharedTitleLimit,
@@ -15,6 +16,7 @@ import type { getPostTemplate } from "../domain/posts";
 import { Icon, PageHeading } from "./shell";
 import {
   Action,
+  CopyFields,
   Layout,
   Notice,
   platformNames,
@@ -23,7 +25,7 @@ import {
 } from "./views";
 
 const textModes = {
-  shared: "Use shared caption",
+  shared: "Use shared text",
   custom: "Use custom caption",
   keep: "Keep draft settings",
 } as const;
@@ -40,11 +42,15 @@ const visibilityLabels: Record<
 };
 const platforms = ["youtube", "tiktok", "instagram"] as const;
 
-export function templatePageUrl(clip?: string, name?: string, saved = false) {
+export function templatePageUrl(
+  clip?: string,
+  name?: string,
+  result?: "saved" | "copied",
+) {
   const query = new URLSearchParams();
   if (clip) query.set("clip", clip);
   if (name) query.set("name", name);
-  if (saved) query.set("saved", "1");
+  if (result) query.set(result, "1");
   return query.size ? `/templates?${query}` : "/templates";
 }
 
@@ -63,10 +69,17 @@ export function readTemplateForm(
       ? text(`${platform}.title`)
       : null;
   const sharedTitle = sharedTitleText.parse(text("title"));
+  const hashtags = hashtagsText
+    .optional()
+    .parse(form.get("hashtags") ?? undefined);
   return {
     name: templateName.parse(text("name")),
     caption: sharedCaptionText.parse(text("caption")),
-    title: sharedTitle === "" && previousTitle === null ? null : sharedTitle,
+    title:
+      hashtags !== undefined || (sharedTitle === "" && previousTitle === null)
+        ? null
+        : sharedTitle,
+    hashtags: hashtags ?? null,
     drafts: templateDrafts.parse({
       youtube:
         mode("youtube") !== "keep"
@@ -89,7 +102,7 @@ export function readTemplateForm(
       tiktok:
         mode("tiktok") !== "keep"
           ? {
-              title: title("tiktok"),
+              ...(hashtags === undefined ? { title: title("tiktok") } : {}),
               caption: caption("tiktok"),
               consent: form.has("tiktok.consent"),
               preferences: {
@@ -128,6 +141,7 @@ export function TemplatesPage({
   const youtube = value?.drafts?.youtube;
   const tiktok = value?.drafts?.tiktok;
   const instagram = value?.drafts?.instagram;
+  const legacy = value?.hashtags === null;
   const youtubePrivacy = youtubeVisibility
     .catch(defaultPostOptions.youtube.privacy)
     .parse(text("youtube.privacy", youtube?.options.privacy));
@@ -206,29 +220,23 @@ export function TemplatesPage({
                 required
               />
             </label>
-            <label class="field">
-              Shared title
-              <input
-                name="title"
-                type="text"
-                maxlength={sharedTitleLimit}
-                value={text("title", value?.title)}
-              />
-              {value?.title === null && (
-                <small class="muted">
-                  Leave blank to keep the clip’s shared title.
-                </small>
-              )}
-            </label>
-            <label class="field">
-              Shared caption{" "}
-              <textarea name="caption" maxlength={sharedCaptionLimit} rows={4}>
-                {textareaContent(text("caption", value?.caption))}
-              </textarea>
-            </label>
+            <CopyFields
+              caption={text("caption", value?.caption)}
+              hashtags={text("hashtags", value?.hashtags)}
+              captionName="caption"
+              hashtagsName="hashtags"
+              legacy={legacy}
+            />
             <div class="template-platforms">
               {platforms.map((platform) => {
                 const draft = value?.drafts?.[platform];
+                const legacyFallback =
+                  platform === "tiktok" &&
+                  legacy &&
+                  !(tiktok?.caption ?? value?.caption)
+                    ? (tiktok?.title ?? value?.title)
+                    : null;
+                const customCaption = legacyFallback || draft?.caption;
                 const storedTitle =
                   draft && "title" in draft ? draft.title : null;
                 const source =
@@ -239,9 +247,9 @@ export function TemplatesPage({
                 const mode =
                   modeSchema.safeParse(submitted?.get(`${platform}.text`))
                     .data ??
-                  (draft?.caption != null
+                  (customCaption != null
                     ? "custom"
-                    : draft || !value
+                    : draft
                       ? "shared"
                       : "keep");
                 return (
@@ -277,7 +285,7 @@ export function TemplatesPage({
                         and platform settings.
                       </p>
                       <div class="stack" data-template-body="">
-                        {platform !== "instagram" && (
+                        {platform === "youtube" && (
                           <>
                             <label class="field">
                               Title
@@ -289,7 +297,7 @@ export function TemplatesPage({
                                   value="shared"
                                   selected={source === "shared"}
                                 >
-                                  Shared title
+                                  Use caption
                                 </option>
                                 <option
                                   value="override"
@@ -312,7 +320,7 @@ export function TemplatesPage({
                                       ? value?.youtubeTitle
                                       : null),
                                 )}
-                                maxlength={platform === "youtube" ? 100 : 500}
+                                maxlength={sharedTitleLimit}
                               />
                             </label>
                           </>
@@ -327,7 +335,7 @@ export function TemplatesPage({
                             }
                           >
                             {textareaContent(
-                              text(`${platform}.caption`, draft?.caption ?? ""),
+                              text(`${platform}.caption`, customCaption),
                             )}
                           </textarea>
                         </label>
@@ -441,20 +449,30 @@ export function TemplatesPage({
               <p class="muted">Saved YouTube title: {value.youtubeTitle}</p>
             )}
             <div class="toolbar template-actions">
-              <Action value="save" primary>
-                Save template
+              <Action value="save" variant="primary">
+                {legacy ? "Save and use separate hashtags" : "Save template"}
               </Action>
               {active && (
-                <button
-                  class="danger-action"
-                  type="submit"
-                  name="action"
-                  value="delete"
-                  formnovalidate
-                  data-confirm-template-delete=""
-                >
-                  Delete template
-                </button>
+                <div class="toolbar template-library-actions">
+                  <button
+                    type="submit"
+                    name="action"
+                    value="duplicate"
+                    formnovalidate
+                  >
+                    Duplicate template
+                  </button>
+                  <button
+                    class="danger-action"
+                    type="submit"
+                    name="action"
+                    value="delete"
+                    formnovalidate
+                    data-confirm-template-delete=""
+                  >
+                    Delete template
+                  </button>
+                </div>
               )}
             </div>
           </form>

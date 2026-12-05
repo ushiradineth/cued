@@ -69,7 +69,7 @@ export function mountFormatEditor(form, media, changed = () => {}) {
   const formatId = form.elements.namedItem("formatId");
   const select = tools.querySelector("[data-format-choice]");
   const origin = tools.querySelector("[data-format-origin]");
-  const saved = tools.querySelector("[data-format-saved]");
+  const empty = tools.querySelector("[data-format-empty]");
   const name = tools.querySelector("[data-format-name]");
   const status = tools.querySelector("[data-format-status]");
   const error = tools.querySelector("[data-format-error]");
@@ -92,6 +92,8 @@ export function mountFormatEditor(form, media, changed = () => {}) {
     ),
   };
   const storedLayout = layoutInput.value;
+  const storedFormatId = formatId.value;
+  const storedFormatName = tools.dataset.formatSourceName;
   const initial = () =>
     JSON.parse(storedLayout || "null") ?? {
       gameplay: { crop: { ...whole }, y: units / 2 },
@@ -110,7 +112,7 @@ export function mountFormatEditor(form, media, changed = () => {}) {
     element.textContent = text;
     element.hidden = !text;
   };
-  const isSaved = () => select.selectedOptions[0]?.parentElement === saved;
+  const isSaved = () => Boolean(select.selectedOptions[0]?.dataset.layout);
   const isAdjusting = () => !adjustments || adjustments.open;
 
   function paint() {
@@ -194,24 +196,40 @@ export function mountFormatEditor(form, media, changed = () => {}) {
 
   function buttons() {
     if (name) select.disabled = name.disabled = saving;
+    if (empty) {
+      empty.hidden = select.options.length > 1;
+      select.closest(".format-picker").hidden = !empty.hidden;
+    }
+    const saved = isSaved();
     for (const button of libraryButtons) {
       const action = button.dataset.formatAction;
+      button.hidden = action === "save" ? saved : !saved;
       button.disabled =
-        saving ||
-        (action !== "delete" && !geometry) ||
-        (action !== "save" && !isSaved());
+        saving || ((action === "save" || action === "update") && !geometry);
     }
   }
 
   function apply({ notify = true } = {}) {
     layoutInput.value = JSON.stringify(layout);
     formatId.value = select.value;
-    const savedLayout = select.selectedOptions[0]?.dataset.layout;
+    const option = select.selectedOptions[0];
+    const savedLayout = option?.dataset.layout;
+    const adjusted = savedLayout && savedLayout !== layoutInput.value;
+    const renamed =
+      storedFormatName &&
+      savedLayout &&
+      select.value === storedFormatId &&
+      option.textContent !== storedFormatName;
     announce(
       origin,
-      savedLayout && savedLayout !== layoutInput.value
-        ? "Adjusted for this clip. The saved format is unchanged."
-        : "",
+      [
+        renamed ? `Saved on this clip as ${storedFormatName}.` : "",
+        adjusted
+          ? "Adjusted for this clip. The saved format is unchanged."
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" "),
     );
     try {
       geometry = formatGeometry(layout, size);
@@ -497,7 +515,7 @@ export function mountFormatEditor(form, media, changed = () => {}) {
     cancelGesture();
     const option = select.selectedOptions[0];
     if (option.dataset.layout) layout = JSON.parse(option.dataset.layout);
-    else if (option.value || name) layout = initial();
+    else layout = initial();
     if (name) name.value = isSaved() ? option.textContent : "";
     announce(status);
     showExport = false;
@@ -507,6 +525,8 @@ export function mountFormatEditor(form, media, changed = () => {}) {
     button.addEventListener("click", async () => {
       const action = button.dataset.formatAction;
       const deleting = action === "delete";
+      const duplicating = action === "duplicate";
+      const writesLayout = action === "save" || action === "update";
       if (
         deleting &&
         !window.confirm(
@@ -514,7 +534,7 @@ export function mountFormatEditor(form, media, changed = () => {}) {
         )
       )
         return;
-      if (!deleting && !name.value.trim()) {
+      if (writesLayout && !name.value.trim()) {
         announce(error, "Enter a format name.");
         name.focus();
         return;
@@ -528,16 +548,17 @@ export function mountFormatEditor(form, media, changed = () => {}) {
         const response = await fetch(tools.dataset.formatTools, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action,
-            id: selected.value,
-            name: name.value,
-            layout,
-          }),
+          body: JSON.stringify(
+            writesLayout
+              ? { action, id: selected.value, name: name.value, layout }
+              : { action, id: selected.value },
+          ),
         });
         const result = await response.json().catch(() => null);
         if (!response.ok || !result)
-          throw new Error(result?.error ?? "Unable to save the format.");
+          throw new Error(
+            result?.error ?? "Couldn’t change the format. Try again.",
+          );
         if (deleting) {
           selected.remove();
           select.value = "";
@@ -545,17 +566,25 @@ export function mountFormatEditor(form, media, changed = () => {}) {
           announce(status, "Format deleted. This clip’s layout is unchanged.");
         } else {
           const { format } = result;
-          const option =
-            action === "save" ? document.createElement("option") : selected;
+          const creating = action === "save" || duplicating;
+          const option = creating ? document.createElement("option") : selected;
           option.value = format.id;
           option.textContent = format.name;
           option.dataset.layout = JSON.stringify(format.layout);
-          if (action === "save") saved.append(option);
+          if (creating) select.append(option);
           select.value = format.id;
           name.value = format.name;
+          if (duplicating) {
+            cancelGesture();
+            layout = format.layout;
+          }
           announce(
             status,
-            action === "save" ? "Format saved." : "Format updated.",
+            duplicating
+              ? "Saved format duplicated."
+              : action === "save"
+                ? "Format saved."
+                : "Format updated.",
           );
         }
         apply();

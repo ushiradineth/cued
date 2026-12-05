@@ -15,6 +15,8 @@
   --warn: #81501a;
   --error: #a52a32;
   --radius: 0.25rem;
+  --control-height: 2.125rem;
+  --field-font-size: 0.875rem;
   --gutter: clamp(1rem, 2.2vw, 1.75rem);
   --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   font:
@@ -24,6 +26,13 @@
   background: var(--page);
   color: var(--ink);
   accent-color: var(--focus);
+}
+
+@media (max-width: 42rem), (pointer: coarse) {
+  :root {
+    --control-height: 2.75rem;
+    --field-font-size: 1rem;
+  }
 }
 
 @media (prefers-color-scheme: dark) {
@@ -87,7 +96,8 @@ a {
 a:hover {
   text-decoration-thickness: 2px;
 }
-:focus-visible {
+:focus-visible,
+label.button:has(> input:focus-visible) {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
@@ -335,19 +345,23 @@ button,
 select,
 textarea,
 input:not(
-  [type="checkbox"],
-  [type="radio"],
-  [type="range"],
-  [type="hidden"],
-  [type="file"]
+  :where(
+    [type="checkbox"],
+    [type="radio"],
+    [type="range"],
+    [type="hidden"],
+    [type="file"]
+  )
 ) {
-  min-block-size: 2.1rem;
+  min-block-size: var(--control-height);
   min-inline-size: 0;
   max-inline-size: 100%;
   border: 1px solid var(--edge);
   border-radius: var(--radius);
   padding: 0.35rem 0.6rem;
   background-color: var(--paper);
+  font-size: var(--field-font-size);
+  line-height: 1.25;
 }
 button,
 .button {
@@ -355,37 +369,51 @@ button,
   align-items: center;
   justify-content: center;
   gap: 0.4rem;
+  font-size: 0.875rem;
   font-weight: 560;
   color: var(--ink);
   text-decoration: none;
   text-align: center;
 }
-:where(button, summary) {
+:where(button, label.button, summary) {
   cursor: pointer;
 }
-button:disabled {
+button:disabled,
+label:has(> input:disabled) {
   cursor: default;
 }
 :disabled {
   opacity: 0.58;
 }
-:is(button:not(:disabled), .button):hover {
-  background-color: var(--hover);
-}
 .primary-action {
-  background: var(--ink);
+  background-color: var(--ink);
   color: var(--paper);
   border-color: var(--ink);
-}
-:is(button:not(:disabled), .button).primary-action:hover {
-  background: color-mix(in srgb, var(--ink), var(--paper) 17%);
 }
 .danger-action {
   color: var(--error);
 }
+label.button > input:focus-visible {
+  outline: none;
+}
+@media (hover: hover) {
+  :is(button, .button):where(:not(:disabled, :has(> input:disabled))):hover,
+  summary:hover {
+    background-color: var(--hover);
+  }
+  .primary-action:where(:not(:disabled)):hover {
+    background-color: color-mix(in srgb, var(--ink), var(--paper) 17%);
+  }
+}
+:is(button, .button):is([aria-pressed="true"], [aria-current="page"]),
+label.button:has(> input:checked) {
+  color: var(--ink);
+  border-color: var(--focus);
+  background-color: var(--focus-fill);
+}
 .icon-button {
-  inline-size: 2.1rem;
-  padding-inline: 0.4rem;
+  inline-size: var(--control-height);
+  padding-inline: 0;
 }
 select {
   --chevron-ink: transparent 38%, var(--muted) 39% 61%, transparent 62%;
@@ -411,7 +439,7 @@ textarea {
   resize: vertical;
 }
 input[type="range"] {
-  min-block-size: 2rem;
+  min-block-size: var(--control-height);
 }
 input:is([type="checkbox"], [type="radio"]) {
   vertical-align: -0.1em;
@@ -433,14 +461,19 @@ input:is([type="checkbox"], [type="radio"]) {
 }
 .check {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 0.42rem;
+  min-block-size: var(--control-height);
 }
 .check input {
   flex: none;
 }
 summary {
-  font-weight: 590;
+  min-block-size: var(--control-height);
+  padding: calc((var(--control-height) - 1.25em) / 2) 0.55rem;
+  font-size: 0.875rem;
+  font-weight: 560;
+  line-height: 1.25;
 }
 summary::marker {
   color: var(--muted);
@@ -489,11 +522,7 @@ kbd {
   display: grid;
   gap: 0.85rem;
 }
-.sign-in-panel input {
-  min-block-size: 2.5rem;
-}
 .sign-in-panel button {
-  min-block-size: 2.5rem;
   margin-block-start: 0.2rem;
 }
 
@@ -546,8 +575,9 @@ kbd {
 }
 .queue-filters a {
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 0.4rem;
+  min-block-size: var(--control-height);
   color: var(--muted);
   text-decoration: none;
   padding: 0.28rem 0.45rem;
@@ -879,26 +909,8 @@ kbd {
 .clip-download {
   display: inline-flex;
 }
-.clip-presets label {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.42rem;
-  min-block-size: 2rem;
-  padding: 0.24rem 0.55rem;
-  border: 1px solid var(--edge);
-  border-radius: var(--radius);
-  background: var(--paper);
-  cursor: pointer;
-}
-.clip-presets label:has(:checked) {
-  border-color: var(--focus);
-  background: var(--focus-fill);
-}
 .layout-disclosure {
   border-block: 1px solid var(--line);
-}
-.layout-disclosure > summary {
-  padding: 0.47rem 0;
 }
 .layout-disclosure[open] > :not(summary) {
   margin-block-end: 0.65rem;
@@ -921,6 +933,7 @@ kbd {
   display: inline-flex;
   align-items: center;
   gap: 0.36rem;
+  min-block-size: var(--control-height);
   padding: 0.38rem 0;
   border-block-end: 2px solid transparent;
   text-decoration: none;
@@ -946,6 +959,26 @@ kbd {
   display: grid;
   gap: 0.65rem;
   margin-block-end: 1rem;
+}
+.copy-fields .copy-mapping,
+.field-optional {
+  font-size: 0.81rem;
+}
+.field-optional {
+  margin-inline-start: 0.25rem;
+  font-weight: 400;
+}
+.copy-mapping + .copy-mapping {
+  margin-block-start: -0.35rem;
+}
+.clip-text-link {
+  display: none;
+}
+.post-text-settings {
+  border-block-end: 1px solid var(--line);
+}
+.post-text-settings[open] {
+  padding-block-end: 0.5rem;
 }
 .template-apply,
 .format-picker {
@@ -1107,7 +1140,7 @@ kbd {
 .template-form > * {
   grid-column: 1 / -1;
 }
-.template-form > .field:has([name="name"], [name="title"]) {
+.template-form > .field:has([name="name"]) {
   grid-column: span 1;
 }
 .template-platforms {
@@ -1115,12 +1148,6 @@ kbd {
 }
 .template-platform + .template-platform {
   border-block-start: 1px solid var(--line);
-}
-.template-platform > summary {
-  padding: 0.57rem 0.55rem;
-}
-.template-platform > summary:hover {
-  background: var(--hover);
 }
 .template-platform > summary .muted {
   margin-inline-start: 0.4rem;
@@ -1168,9 +1195,11 @@ dialog::backdrop {
   border-block-end: 1px solid var(--line);
   padding: 0.65rem 0.95rem;
 }
-.dialog-content,
-#keyboard-shortcuts dl {
+.dialog-content {
   padding: 0.85rem 0.95rem;
+}
+.dialog-actions {
+  justify-content: end;
 }
 .confirmation-caption {
   max-block-size: 33vh;
@@ -1204,6 +1233,9 @@ dialog::backdrop {
   }
 }
 @media (max-width: 55rem) {
+  .clip-text-link {
+    display: inline-flex;
+  }
   .clip-workspace,
   .format-workspace {
     grid-template-columns: minmax(0, 1fr);
@@ -1224,10 +1256,21 @@ dialog::backdrop {
   }
 }
 @media (max-width: 42rem) {
+  .template-form > .field:has([name="name"]) {
+    grid-column: 1 / -1;
+  }
+  .library-list li > a {
+    min-block-size: var(--control-height);
+    padding-block: 0.72rem;
+  }
+  .library-list ul {
+    max-block-size: 9rem;
+    overflow-y: auto;
+  }
   .app-bar {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
-    grid-template-rows: 1.9rem 2.4rem;
+    grid-template-rows: 1.9rem var(--control-height);
     gap: 0 0.75rem;
     padding-block-start: 0.35rem;
   }
@@ -1299,14 +1342,6 @@ dialog::backdrop {
     padding-inline-start: 0;
     border-inline-start: 0;
   }
-  .app-main
-    :is(
-      select,
-      textarea,
-      input:not([type="checkbox"], [type="radio"], [type="range"])
-    ) {
-    font-size: 1rem;
-  }
 }
 @media (max-width: 25rem) {
   .clip-players {
@@ -1315,9 +1350,6 @@ dialog::backdrop {
   }
   .clip-players > div > p {
     font-size: 0.71rem;
-  }
-  .template-form > .field:has([name="name"], [name="title"]) {
-    grid-column: 1 / -1;
   }
 }
 @media (forced-colors: active) {

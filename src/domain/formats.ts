@@ -8,12 +8,11 @@ import {
 } from "../db/schema";
 import {
   formatGeometry,
-  units,
-  type Rect,
   type Size,
   type VideoLayout,
 } from "../render/format-geometry";
 import { videoLayout } from "../render/treatment";
+import { copyName } from "./copy-name";
 import { Problem, requireValue } from "./errors";
 
 const formatFields = {
@@ -24,95 +23,21 @@ export const formatAction = z.discriminatedUnion("action", [
   z.object({ action: z.literal("save"), ...formatFields }),
   z.object({ action: z.literal("update"), id: z.uuid(), ...formatFields }),
   z.object({ action: z.literal("delete"), id: z.uuid() }),
+  z.object({ action: z.literal("duplicate"), id: z.uuid() }),
 ]);
 
-// The three reference layouts use the supplied 1920×1080 recordings.
-const portion = (value: number, extent: number) =>
-  Math.round((value / extent) * units);
-function sourceCrop([x, y, width, height]: [
-  number,
-  number,
-  number,
-  number,
-]): Rect {
-  return {
-    x: portion(x, 1920),
-    y: portion(y, 1080),
-    width: portion(width, 1920),
-    height: portion(height, 1080),
-  };
-}
-const starterFormats = [
-  {
-    id: "overwatch",
-    name: "Overwatch 2 · centered feed",
-    layout: {
-      gameplay: {
-        crop: sourceCrop([400, 0, 1120, 1080]),
-        y: portion(506, 878),
-      },
-      overlay: {
-        crop: sourceCrop([1424, 74, 480, 206]),
-        x: 5000,
-        y: portion(164, 1594),
-        width: portion(760, 1080),
-      },
-    },
-  },
-  {
-    id: "league",
-    name: "League · wider fight",
-    layout: {
-      gameplay: {
-        crop: sourceCrop([230, 0, 1460, 1080]),
-        y: portion(506, 1122),
-      },
-      overlay: null,
-    },
-  },
-  {
-    id: "valorant",
-    name: "Valorant · centered feed",
-    layout: {
-      gameplay: {
-        crop: sourceCrop([420, 0, 1080, 1080]),
-        y: portion(506, 840),
-      },
-      overlay: {
-        crop: sourceCrop([1456, 86, 454, 178]),
-        x: 5000,
-        y: portion(164, 1622),
-        width: portion(760, 1080),
-      },
-    },
-  },
-] satisfies { id: string; name: string; layout: VideoLayout }[];
-
 export function listVideoFormats(db: Pick<Db, "select">) {
-  return [
-    ...starterFormats.map((format) => ({ ...format, editable: false })),
-    ...db
-      .select()
-      .from(videoFormats)
-      .orderBy(asc(videoFormats.name))
-      .all()
-      .map((format) => ({ ...format, editable: true })),
-  ];
+  return db.select().from(videoFormats).orderBy(asc(videoFormats.name)).all();
 }
 export function displayedFormat(
   choices: ReturnType<typeof listVideoFormats>,
   source: FormatSource | null,
   layout: VideoLayout | null,
 ): FormatReference | null {
-  if (source)
-    return source.id === null
-      ? null
-      : (choices.find(({ id }) => id === source.id) ?? source);
+  if (source) return source.id === null ? null : source;
   if (!layout) return null;
   const matching = choices.filter(
-    (choice) =>
-      choice.editable &&
-      JSON.stringify(choice.layout) === JSON.stringify(layout),
+    (choice) => JSON.stringify(choice.layout) === JSON.stringify(layout),
   );
   return matching.length === 1 ? matching[0] : null;
 }
@@ -123,9 +48,12 @@ export function selectedFormat(
   previous: FormatSource | null,
 ): FormatSource {
   if (!id) return { id: null };
-  const source =
-    listVideoFormats(db).find((format) => format.id === id) ??
-    (previous?.id === id ? previous : null);
+  if (previous?.id === id) return previous;
+  const source = db
+    .select()
+    .from(videoFormats)
+    .where(eq(videoFormats.id, id))
+    .get();
   if (!source)
     throw new Problem(
       "That video format is no longer available. Pick a format again.",
@@ -156,15 +84,34 @@ export function writeVideoFormat(
       .get();
     return { deleted: requireValue(deleted, "Video format not found.").id };
   }
-  const { name, layout } = action;
-  geometryFor(layout, size);
+  if (action.action !== "duplicate") geometryFor(action.layout, size);
   return db.transaction(
     (tx) => {
-      const existing = tx
-        .select({ id: videoFormats.id })
-        .from(videoFormats)
-        .where(eq(videoFormats.name, name))
-        .get();
+      const named = (name: string) =>
+        tx
+          .select({ id: videoFormats.id })
+          .from(videoFormats)
+          .where(eq(videoFormats.name, name))
+          .get();
+      if (action.action === "duplicate") {
+        const source = requireValue(
+          tx
+            .select()
+            .from(videoFormats)
+            .where(eq(videoFormats.id, action.id))
+            .get(),
+          "Video format not found.",
+        );
+        const name = copyName(source.name, (candidate) => !!named(candidate));
+        const format = tx
+          .insert(videoFormats)
+          .values({ id: crypto.randomUUID(), name, layout: source.layout })
+          .returning()
+          .get();
+        return { format: requireValue(format, "Video format not found.") };
+      }
+      const { name, layout } = action;
+      const existing = named(name);
       if (existing && (action.action !== "update" || existing.id !== action.id))
         throw new Problem("A video format already has this name.", 409);
       const row =
@@ -180,12 +127,7 @@ export function writeVideoFormat(
               .where(eq(videoFormats.id, action.id))
               .returning()
               .get();
-      return {
-        format: {
-          ...requireValue(row, "Video format not found."),
-          editable: true,
-        },
-      };
+      return { format: requireValue(row, "Video format not found.") };
     },
     { behavior: "immediate" },
   );

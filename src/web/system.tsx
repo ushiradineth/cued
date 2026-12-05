@@ -202,6 +202,7 @@ function Cleanup({ cleanup }: { cleanup?: SystemProps["cleanup"] }) {
         <Action value="purge_preview">Preview cleanup</Action>
         {cleanup?.dryRun && hasFiles && (
           <button
+            class="danger-action"
             type="submit"
             name="action"
             value="purge"

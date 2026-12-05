@@ -91,14 +91,17 @@ export function FormatsPage({
         </div>
       ) : (
         <section class="stack library-empty">
-          <h2>No reference clips</h2>
+          <h2>
+            {formats.length ? "No reference clips" : "No saved formats yet"}
+          </h2>
           <p>
-            Upload a clip to use as a preview when creating or editing a video
-            format.
+            {formats.length
+              ? "Upload a clip to preview and manage your saved formats."
+              : "Upload a clip to use as a preview for your first format."}
           </p>
           <p>
             <a class="button" href="/">
-              <Icon name="back" /> Queue
+              <Icon name="upload" /> Upload clips in Queue
             </a>
           </p>
         </section>

@@ -18,9 +18,12 @@ import type { Options, Platform } from "../platforms/types";
 import { currentRender, getClip } from "./clips";
 import { Problem, requireValue } from "./errors";
 import { defaultPostOptions } from "./post-defaults";
+import { copyName } from "./copy-name";
 import {
   draftOptionsSchema,
   optionsSchema,
+  sharedCopyOf,
+  sharedPostCopy,
   tiktokVisibility,
   type TemplateDrafts,
   youtubeVisibility,
@@ -34,6 +37,36 @@ export function tiktokConsentProof(text: string) {
 }
 export type Post = typeof posts.$inferSelect;
 const editStates: readonly Post["status"][] = ["draft", "cancelled"];
+
+function followingCopy(
+  post: Post,
+  copy: ReturnType<typeof sharedCopyOf>,
+  youtubeTitle?: string | null,
+) {
+  const shared = sharedPostCopy(post.platform, copy);
+  const composedTikTok = post.platform === "tiktok" && copy.hashtags !== null;
+  // Preserve a custom legacy fallback if it was the actual TikTok caption.
+  const customFallback =
+    composedTikTok &&
+    !post.caption &&
+    (post.captionOverride || post.titleOverride)
+      ? post.title
+      : "";
+  const legacyTitle =
+    post.platform === "youtube" && !post.title && youtubeTitle;
+  return {
+    caption:
+      customFallback || (post.captionOverride ? post.caption : shared.caption),
+    captionOverride: post.captionOverride || !!customFallback,
+    title: composedTikTok
+      ? ""
+      : legacyTitle ||
+        (supportsSharedTitle(post.platform) && !post.titleOverride
+          ? shared.title
+          : post.title),
+    titleOverride: composedTikTok ? false : !!legacyTitle || post.titleOverride,
+  };
+}
 
 export function isEditablePost(post: Pick<Post, "status">) {
   return editStates.includes(post.status);
@@ -70,6 +103,7 @@ export function savePostTemplate(
     name: string;
     caption: string;
     title: string | null;
+    hashtags?: string | null;
     drafts: TemplateDrafts;
   },
   original?: string,
@@ -94,7 +128,10 @@ export function savePostTemplate(
       tx.update(postTemplates)
         .set({
           ...fields,
-          youtubeTitle: fields.drafts.youtube ? null : previous.youtubeTitle,
+          youtubeTitle:
+            fields.hashtags != null || fields.drafts.youtube
+              ? null
+              : previous.youtubeTitle,
         })
         .where(eq(postTemplates.name, previous.name))
         .run();
@@ -107,11 +144,33 @@ export function deletePostTemplate(db: Db, name: string) {
   db.delete(postTemplates).where(eq(postTemplates.name, name)).run();
 }
 
+export function duplicatePostTemplate(db: Db, name: string) {
+  return db.transaction(
+    (tx) => {
+      const source = getPostTemplate(tx, name);
+      const copy = copyName(
+        source.name,
+        (name) =>
+          !!tx
+            .select({ name: postTemplates.name })
+            .from(postTemplates)
+            .where(eq(postTemplates.name, name))
+            .get(),
+      );
+      tx.insert(postTemplates)
+        .values({ ...source, name: copy })
+        .run();
+      return copy;
+    },
+    { behavior: "immediate" },
+  );
+}
+
 export function templateFromClip(
   db: Db,
   clip: Pick<
     ReturnType<typeof getClip>,
-    "id" | "sharedCaption" | "sharedTitle"
+    "id" | "sharedCaption" | "sharedTitle" | "sharedHashtags"
   >,
 ) {
   const drafts: TemplateDrafts = {};
@@ -149,8 +208,11 @@ export function templateFromClip(
         break;
       case "tiktok":
         drafts.tiktok = {
-          title,
-          caption,
+          ...(clip.sharedHashtags === null ? { title } : {}),
+          caption:
+            clip.sharedHashtags !== null && !post.caption && post.title
+              ? post.title
+              : caption,
           consent: options.consent === true,
           preferences:
             options.privacy || !post.tiktokPreferences
@@ -170,6 +232,7 @@ export function templateFromClip(
     name: "",
     caption: clip.sharedCaption,
     title: clip.sharedTitle,
+    hashtags: clip.sharedHashtags,
     drafts,
     youtubeTitle: null,
   };
@@ -271,7 +334,7 @@ function eligible(
         throw new Problem(
           "Choose TikTok visibility and explicitly consent to the upload.",
         );
-      if (post.caption.length > 2200)
+      if ((post.caption || post.title).length > 2200)
         throw new Problem(
           "TikTok allows 2,200 UTF-16 units in a video caption.",
         );
@@ -329,12 +392,23 @@ export class Posts {
         const hasSharedTitle = supportsSharedTitle(platform);
         const followsTitle = hasSharedTitle && titleSource === "shared";
         const clip =
-          followsCaption || followsTitle ? getClip(tx, id) : undefined;
+          followsCaption ||
+          followsTitle ||
+          (platform === "tiktok" && captionSource)
+            ? getClip(tx, id)
+            : undefined;
+        const shared = clip && sharedPostCopy(platform, sharedCopyOf(clip));
+        const dropFallback =
+          platform === "tiktok" &&
+          titleSource === undefined &&
+          title === undefined &&
+          ((!followsCaption && caption !== undefined) ||
+            (captionSource !== undefined && clip?.sharedHashtags != null));
         const selectedCaption =
-          (followsCaption && clip ? clip.sharedCaption : caption) ??
-          row.caption;
-        const selectedTitle =
-          (followsTitle && clip ? clip.sharedTitle : title) ?? row.title;
+          (followsCaption ? shared?.caption : caption) ?? row.caption;
+        const selectedTitle = dropFallback
+          ? ""
+          : ((followsTitle ? shared?.title : title) ?? row.title);
         const updates = draftOptionsSchema[platform].parse(options ?? {});
         const next = { ...optionsFor(row), ...updates };
         if (platform === "tiktok") {
@@ -355,7 +429,8 @@ export class Posts {
           .set({
             title: selectedTitle,
             titleOverride: hasSharedTitle
-              ? !followsTitle &&
+              ? !dropFallback &&
+                !followsTitle &&
                 (titleSource === "override" ||
                   title !== undefined ||
                   row.titleOverride)
@@ -377,7 +452,10 @@ export class Posts {
     );
   }
 
-  saveSharedDraft(clipId: string, fields: { caption: string; title?: string }) {
+  saveSharedDraft(
+    clipId: string,
+    fields: { caption: string; title?: string; hashtags?: string },
+  ) {
     this.db.transaction((tx) => this.writeDrafts(tx, clipId, fields), {
       behavior: "immediate",
     });
@@ -389,19 +467,25 @@ export class Posts {
     {
       caption,
       title,
+      hashtags = null,
       youtubeTitle,
       drafts,
     }: {
       caption: string;
       title?: string | null;
+      hashtags?: string | null;
       youtubeTitle?: string | null;
       drafts?: TemplateDrafts | null;
     },
   ) {
     const clip = getClip(tx, clipId);
-    const sharedTitle = title ?? clip.sharedTitle;
+    const sharedTitle =
+      hashtags !== null
+        ? ""
+        : (title ?? sharedPostCopy("youtube", sharedCopyOf(clip)).title);
+    const copy = { caption, title: sharedTitle, hashtags };
     tx.update(clips)
-      .set({ sharedCaption: caption, sharedTitle })
+      .set({ sharedCaption: caption, sharedTitle, sharedHashtags: hashtags })
       .where(eq(clips.id, clipId))
       .run();
     const editableRows = tx
@@ -412,12 +496,21 @@ export class Posts {
     for (const post of editableRows) {
       const draft = drafts?.[post.platform];
       const updatedAt = Math.max(Date.now(), post.updatedAt + 1);
+      const shared = sharedPostCopy(post.platform, copy);
+      const composedTikTok = post.platform === "tiktok" && hashtags !== null;
       if (draft) {
+        const title = "title" in draft ? draft.title : null;
         tx.update(posts)
           .set({
-            title: "title" in draft ? (draft.title ?? sharedTitle) : undefined,
-            titleOverride: "title" in draft ? draft.title !== null : undefined,
-            caption: draft.caption ?? caption,
+            title: supportsSharedTitle(post.platform)
+              ? composedTikTok
+                ? ""
+                : (title ?? shared.title)
+              : undefined,
+            titleOverride: supportsSharedTitle(post.platform)
+              ? !composedTikTok && title != null
+              : undefined,
+            caption: draft.caption ?? shared.caption,
             captionOverride: draft.caption !== null,
             options: JSON.stringify(
               "options" in draft
@@ -431,25 +524,22 @@ export class Posts {
           .run();
         continue;
       }
-      const nextCaption = post.captionOverride ? post.caption : caption;
-      const legacyTitle =
-        post.platform === "youtube" && !post.title && youtubeTitle;
-      const nextTitle =
-        legacyTitle ||
-        (supportsSharedTitle(post.platform) && !post.titleOverride
-          ? sharedTitle
-          : post.title);
-      if (nextCaption === post.caption && nextTitle === post.title) continue;
+      const next = followingCopy(post, copy, youtubeTitle);
+      if (
+        next.caption === post.caption &&
+        next.title === post.title &&
+        next.titleOverride === post.titleOverride &&
+        next.captionOverride === post.captionOverride
+      )
+        continue;
       const options =
         post.platform === "tiktok" &&
-        (nextCaption || nextTitle) !== (post.caption || post.title)
+        (next.caption || next.title) !== (post.caption || post.title)
           ? optionsFor(post)
           : undefined;
       tx.update(posts)
         .set({
-          caption: nextCaption,
-          title: nextTitle,
-          titleOverride: legacyTitle ? true : undefined,
+          ...next,
           options: options?.consent
             ? JSON.stringify({ ...options, consent: false })
             : undefined,
@@ -717,11 +807,7 @@ export class Posts {
           .set({
             status: "cancelled",
             error: null,
-            caption: post.captionOverride ? post.caption : clip.sharedCaption,
-            title:
-              supportsSharedTitle(platform) && !post.titleOverride
-                ? clip.sharedTitle
-                : post.title,
+            ...followingCopy(post, sharedCopyOf(clip)),
             options:
               platform === "tiktok"
                 ? JSON.stringify({ ...optionsFor(post), consent: false })

@@ -7,7 +7,7 @@ import {
   type CalendarDay,
   type CalendarPeriod,
 } from "./calendar-model";
-import { PageHeading } from "./shell";
+import { Icon, PageHeading } from "./shell";
 import {
   Action,
   Layout,
@@ -117,7 +117,11 @@ function AutofillPanel({
           <fieldset class="calendar-platforms" aria-label="Platforms">
             <legend>Platforms</legend>
             {platforms.map((platform) => (
-              <label key={platform} title={platformNames[platform]}>
+              <label
+                class="check"
+                key={platform}
+                title={platformNames[platform]}
+              >
                 <input
                   type="checkbox"
                   name="platform"
@@ -147,7 +151,7 @@ function AutofillPanel({
           )}
           <div class="toolbar">
             <Action value="auto_preview">Preview</Action>
-            <Action value="auto" primary>
+            <Action value="auto" variant="primary">
               Apply
             </Action>
           </div>
@@ -392,57 +396,61 @@ function EntryDialog({
 }) {
   return (
     <dialog id="calendar-entry" aria-labelledby="calendar-entry-title">
-      <h2 id="calendar-entry-title">Post time</h2>
-      <p class="muted" data-entry-name=""></p>
-      <form
-        class="stack"
-        method="post"
-        action="/ui/calendar"
-        id="calendar-entry-form"
-      >
-        <CalendarReturn period={period} />
-        <input type="hidden" name="id" />
-        <label class="field">
-          Date and time ({timeZone}){" "}
-          <input
-            name="when"
-            type="datetime-local"
-            min={`${period.today}T00:00`}
-            required
-          />
-        </label>
-        <fieldset
-          class="calendar-platforms"
-          data-entry-platforms=""
-          hidden
-          disabled
+      <header class="dialog-header">
+        <h2 id="calendar-entry-title">Post time</h2>
+      </header>
+      <div class="dialog-content stack">
+        <p class="muted" data-entry-name=""></p>
+        <form
+          class="stack"
+          method="post"
+          action="/ui/calendar"
+          id="calendar-entry-form"
         >
-          <legend>Platforms</legend>
-          {platforms.map((platform) => (
-            <label key={platform}>
-              <input type="checkbox" name="platform" value={platform} />{" "}
-              {platformNames[platform]}
-            </label>
-          ))}
-        </fieldset>
-      </form>
-      <div class="toolbar">
-        <button
-          id="calendar-entry-submit"
-          class="primary-action"
-          type="submit"
-          form="calendar-entry-form"
-          name="action"
-          value="move"
-        >
-          Move
-        </button>
-        <a class="button" data-entry-clip="" href="/">
-          Open clip
-        </a>
-        <form method="dialog">
-          <button type="submit">Cancel</button>
+          <CalendarReturn period={period} />
+          <input type="hidden" name="id" />
+          <label class="field">
+            Date and time ({timeZone})
+            <input
+              name="when"
+              type="datetime-local"
+              min={`${period.today}T00:00`}
+              required
+            />
+          </label>
+          <fieldset
+            class="calendar-platforms"
+            data-entry-platforms=""
+            hidden
+            disabled
+          >
+            <legend>Platforms</legend>
+            {platforms.map((platform) => (
+              <label class="check" key={platform}>
+                <input type="checkbox" name="platform" value={platform} />
+                {platformNames[platform]}
+              </label>
+            ))}
+          </fieldset>
         </form>
+        <div class="toolbar dialog-actions">
+          <a class="button" data-entry-clip="" href="/">
+            Open clip
+          </a>
+          <form method="dialog">
+            <button type="submit">Cancel</button>
+          </form>
+          <button
+            id="calendar-entry-submit"
+            class="primary-action"
+            type="submit"
+            form="calendar-entry-form"
+            name="action"
+            value="move"
+          >
+            Move
+          </button>
+        </div>
       </div>
     </dialog>
   );
@@ -476,17 +484,21 @@ export function Calendar({
       <PageHeading title="Calendar" meta={`${label} · ${timeZone}`}>
         <nav class="toolbar calendar-controls" aria-label="Calendar dates">
           <a
-            class="button"
+            class="button icon-button"
             href={period.previous}
             aria-label={`Previous ${mode}`}
           >
-            ←
+            <Icon name="previous" />
           </a>
           <a class="button" href={period.current}>
             Today
           </a>
-          <a class="button" href={period.next} aria-label={`Next ${mode}`}>
-            →
+          <a
+            class="button icon-button"
+            href={period.next}
+            aria-label={`Next ${mode}`}
+          >
+            <Icon name="next" />
           </a>
         </nav>
         <nav class="toolbar calendar-controls" aria-label="Calendar view">

@@ -7,11 +7,16 @@ import { loadConfig } from "../src/config";
 import { openDb } from "../src/db/client";
 import { posts, renders } from "../src/db/schema";
 import { addClip, getClip, setReview } from "../src/domain/clips";
-import { getPost, Posts, tiktokConsentProof } from "../src/domain/posts";
+import {
+  getPost,
+  getPostTemplate,
+  Posts,
+  tiktokConsentProof,
+} from "../src/domain/posts";
 import { MediaStore } from "../src/media/store";
 import { createApp } from "../src/web/app";
 
-test("a post template applies shared titles and optional TikTok consent only to editable drafts", async () => {
+test("post templates copy saved captions, hashtags and options only to editable drafts", async () => {
   const data = await mkdtemp(join(tmpdir(), "shuclips-post-templates-"));
   const config = loadConfig({
     SHUCLIPS_DATA: data,
@@ -65,8 +70,8 @@ test("a post template applies shared titles and optional TikTok consent only to 
     };
     const template = {
       name: "Ranked",
-      caption: "\nLast round\n#mytag",
-      title: "Ranked highlights",
+      caption: "\nLast round",
+      hashtags: "mytag",
       clip: source,
       "youtube.text": "custom",
       "youtube.titleSource": "override",
@@ -95,6 +100,25 @@ test("a post template applies shared titles and optional TikTok consent only to 
     expect((await form(library, { action: "save", ...template })).status).toBe(
       409,
     );
+    const saved = getPostTemplate(db, template.name);
+    for (const copy of ["Ranked copy", "Ranked copy 2"]) {
+      const result = await form(library, {
+        action: "duplicate",
+        original: template.name,
+        name: "Unsaved edits",
+        caption: "Ignored",
+      });
+      expect(result.status).toBe(303);
+      expect(
+        new URL(
+          result.headers.get("location")!,
+          "http://localhost",
+        ).searchParams.get("name"),
+      ).toBe(copy);
+      expect(getPostTemplate(db, copy)).toEqual({ ...saved, name: copy });
+    }
+    expect(getPostTemplate(db, template.name)).toEqual(saved);
+    const combined = `${template.caption}\n\n#mytag`;
 
     const targetRender = db
       .select()
@@ -119,7 +143,7 @@ test("a post template applies shared titles and optional TikTok consent only to 
     db.update(posts)
       .set({
         options: JSON.stringify({ ...preferences, consent: true }),
-        caption: template.caption,
+        caption: combined,
       })
       .where(eq(posts.id, getPost(db, target, "tiktok").id))
       .run();
@@ -145,7 +169,7 @@ test("a post template applies shared titles and optional TikTok consent only to 
     expect(html).not.toContain("Shared caption for this post");
     expect(html).not.toContain("Description from shared caption");
     expect(html).toMatch(
-      /name="sharedCaption"[^>]*>\n\nLast round\n#mytag<\/textarea>/,
+      /name="sharedCaption"[^>]*>\n\nLast round<\/textarea>/,
     );
     expect(tiktokPanel).toMatch(/name="consent"[^>]*checked=""/);
     expect(tiktokPanel).toContain(
@@ -153,7 +177,7 @@ test("a post template applies shared titles and optional TikTok consent only to 
     );
     expect(getClip(db, target)).toMatchObject({
       sharedCaption: template.caption,
-      sharedTitle: template.title,
+      sharedHashtags: "#mytag",
       approvedVersion: 1,
       normalizeAudio: true,
     });
@@ -176,9 +200,9 @@ test("a post template applies shared titles and optional TikTok consent only to 
       madeForKids: true,
     });
     expect(tiktok).toMatchObject({
-      caption: template.caption,
+      caption: combined,
       captionOverride: false,
-      title: template.title,
+      title: "",
       titleOverride: false,
       tiktokPreferences: null,
     });
@@ -192,7 +216,7 @@ test("a post template applies shared titles and optional TikTok consent only to 
       draftVersion: String(previouslyReviewed.updatedAt),
       privacy: "SELF_ONLY",
       consent: "on",
-      consentProof: tiktokConsentProof(template.caption),
+      consentProof: tiktokConsentProof(combined),
     });
     expect(stale.status).toBe(409);
     expect(getPost(db, target, "tiktok")).toEqual(tiktok);

@@ -35,13 +35,13 @@ export type ClipProps = {
   clip: ClipSummary;
   posts: PostView[];
   sharedCaption: string;
-  sharedTitle: string;
+  sharedHashtags: string | null;
   layout: VideoLayout | null;
   formats: FormatChoices;
   formatSource: { id: string; name: string } | null;
   templates: { name: string }[];
   submittedSharedCaption?: string | undefined;
-  submittedSharedTitle?: string | undefined;
+  submittedSharedHashtags?: string | undefined;
   draftError?: string | undefined;
   draftNotice?: string | undefined;
   timeZone: string;
@@ -117,7 +117,7 @@ export function Action({
   confirm,
   disabled,
   label,
-  primary,
+  variant,
   form,
 }: {
   value: string;
@@ -126,7 +126,7 @@ export function Action({
   confirm?: boolean;
   disabled?: boolean | undefined;
   label?: string;
-  primary?: boolean;
+  variant?: "primary" | "danger";
   form?: string;
 }) {
   return (
@@ -138,7 +138,7 @@ export function Action({
       data-confirm-publish={confirm ? "" : undefined}
       disabled={disabled}
       aria-label={label}
-      class={primary ? "primary-action" : undefined}
+      class={variant && `${variant}-action`}
       form={form}
     >
       {children}
@@ -233,12 +233,12 @@ function ShortcutDialog() {
       <header class="dialog-header">
         <h2 id="shortcut-title">Keyboard shortcuts</h2>
         <form method="dialog">
-          <button type="submit" class="queue-mono" aria-label="Close shortcuts">
-            ? close
+          <button type="submit" aria-label="Close shortcuts">
+            Close
           </button>
         </form>
       </header>
-      <dl>
+      <dl class="dialog-content">
         {[
           ...queueShortcuts,
           ...globalShortcuts.filter(([key]) => key !== "?"),
@@ -780,10 +780,78 @@ function FieldLength({
   );
 }
 
+export function CopyFields({
+  caption,
+  hashtags,
+  captionName,
+  hashtagsName,
+  legacy,
+}: {
+  caption: string;
+  hashtags: string;
+  captionName: string;
+  hashtagsName: string;
+  legacy: boolean;
+}) {
+  return (
+    <div class="stack copy-fields">
+      <label class="field">
+        <span class="field-heading">
+          Caption
+          <FieldLength
+            id="shared-caption"
+            value={caption}
+            limit={sharedCaptionLimit}
+            utf16
+          />
+        </span>
+        <textarea
+          id="shared-caption"
+          name={captionName}
+          rows={3}
+          maxlength={sharedCaptionLimit}
+        >
+          {textareaContent(caption)}
+        </textarea>
+      </label>
+      <label class="field">
+        <span>
+          Hashtags <span class="muted field-optional">optional</span>
+        </span>
+        <textarea
+          name={hashtagsName}
+          rows={1}
+          maxlength={sharedCaptionLimit}
+          autocapitalize="none"
+          spellcheck={false}
+          autocomplete="off"
+          aria-describedby="hashtag-hint"
+        >
+          {textareaContent(hashtags)}
+        </textarea>
+        <small class="muted" id="hashtag-hint">
+          Separate tags with spaces, like #overwatch #ranked.
+        </small>
+      </label>
+      <p class="muted copy-mapping">
+        YouTube uses the caption as the title and hashtags as the description.
+        TikTok and Instagram combine them.
+      </p>
+      {legacy && (
+        <p class="muted copy-mapping">
+          This was saved before hashtags were separate. Saving below switches to
+          the new layout.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function SharedDraft({
   clip,
   sharedCaption,
-  sharedTitle,
+  sharedHashtags,
+  submittedSharedHashtags,
   templates,
   draftError,
   draftNotice,
@@ -792,21 +860,22 @@ function SharedDraft({
   ClipProps,
   | "clip"
   | "sharedCaption"
-  | "sharedTitle"
+  | "sharedHashtags"
+  | "submittedSharedHashtags"
   | "templates"
   | "draftError"
   | "draftNotice"
   | "platform"
 >) {
-  const id = "shared-caption";
   return (
     <section
       class="shared-draft"
       id="shared-draft"
+      tabindex={-1}
       aria-labelledby="shared-draft-heading"
     >
       <div class="section-bar">
-        <h2 id="shared-draft-heading">Shared draft</h2>
+        <h2 id="shared-draft-heading">Post text</h2>
         <a href={`/templates?clip=${clip.id}`}>
           {templates.length ? "Manage templates" : "Create a post template"}
         </a>
@@ -841,38 +910,18 @@ function SharedDraft({
             {draftError}
           </p>
         )}
-        <label class="field">
-          Shared title
-          <input
-            id="shared-title"
-            name="sharedTitle"
-            type="text"
-            value={sharedTitle}
-            maxlength={sharedTitleLimit}
-          />
-        </label>
-        <label class="field">
-          <span class="field-heading">
-            Shared caption
-            <FieldLength
-              id={id}
-              value={sharedCaption}
-              limit={sharedCaptionLimit}
-              utf16
-            />
-          </span>
-          <textarea
-            id={id}
-            name="sharedCaption"
-            rows={3}
-            maxlength={sharedCaptionLimit}
-          >
-            {textareaContent(sharedCaption)}
-          </textarea>
-        </label>
+        <CopyFields
+          caption={sharedCaption}
+          hashtags={submittedSharedHashtags ?? sharedHashtags ?? ""}
+          captionName="sharedCaption"
+          hashtagsName="sharedHashtags"
+          legacy={sharedHashtags === null}
+        />
         <div class="toolbar">
-          <Action value="save_shared" primary>
-            Save shared draft
+          <Action value="save_shared" variant="primary">
+            {sharedHashtags === null
+              ? "Save and use separate hashtags"
+              : "Save text"}
           </Action>
         </div>
       </form>
@@ -885,11 +934,13 @@ function PostDraft({
   action,
   creator,
   clip,
+  legacy,
 }: {
   post: PostView;
   action: string;
   creator: CreatorInfo | undefined;
   clip: ClipSummary;
+  legacy: boolean;
 }) {
   const { platform, options } = post;
   const privacy =
@@ -900,6 +951,8 @@ function PostDraft({
   const titleId = `${platform}-title`;
   const captionId = `${platform}-caption`;
   const captionLabel = platform === "youtube" ? "Description" : "Caption";
+  const currentCaption =
+    platform === "tiktok" ? post.caption || post.title : post.caption;
   return (
     <form
       class="stack draft-form"
@@ -908,63 +961,83 @@ function PostDraft({
       data-post-draft={platform}
     >
       <input type="hidden" name="draftVersion" value={post.updatedAt} />
-      <div class="post-text">
-        {platform !== "instagram" && (
+      {platform === "youtube" && [...post.title].length > sharedTitleLimit && (
+        <p class="form-error">
+          YouTube titles are limited to 100 characters. Shorten the caption or
+          set a custom title below.
+        </p>
+      )}
+      <details
+        class="post-disclosure post-text-settings"
+        open={
+          post.captionOverride || (platform === "youtube" && post.titleOverride)
+        }
+      >
+        <summary>Custom text</summary>
+        <div class="post-text">
+          {platform === "youtube" && (
+            <label class="field">
+              Title
+              <select name="titleSource" data-text-source={titleId}>
+                <option value="shared" selected={!post.titleOverride}>
+                  {legacy ? "Saved shared title" : "Use caption"}
+                </option>
+                <option value="override" selected={post.titleOverride}>
+                  Custom title
+                </option>
+              </select>
+            </label>
+          )}
           <label class="field">
-            Title
-            <select name="titleSource" data-text-source={titleId}>
-              <option value="shared" selected={!post.titleOverride}>
-                Shared title
+            {captionLabel}
+            <select name="captionSource" data-text-source={captionId}>
+              <option value="shared" selected={!post.captionOverride}>
+                {platform === "youtube"
+                  ? legacy
+                    ? "Saved shared caption"
+                    : "Use hashtags"
+                  : "Use shared text"}
               </option>
-              <option value="override" selected={post.titleOverride}>
-                Custom title
+              <option value="override" selected={post.captionOverride}>
+                Custom {captionLabel.toLowerCase()}
               </option>
             </select>
           </label>
-        )}
-        <label class="field">
-          {captionLabel}
-          <select name="captionSource" data-text-source={captionId}>
-            <option value="shared" selected={!post.captionOverride}>
-              Shared caption
-            </option>
-            <option value="override" selected={post.captionOverride}>
-              Custom {captionLabel.toLowerCase()}
-            </option>
-          </select>
-        </label>
-        {platform !== "instagram" && (
+          {platform === "youtube" && (
+            <label class="field text-override">
+              <span class="field-heading">
+                Custom title{" "}
+                <FieldLength
+                  id={titleId}
+                  value={post.title}
+                  limit={sharedTitleLimit}
+                />
+              </span>
+              <input
+                id={titleId}
+                type="text"
+                name="title"
+                value={post.title}
+                maxlength={sharedTitleLimit}
+              />
+            </label>
+          )}
           <label class="field text-override">
             <span class="field-heading">
-              Custom title{" "}
-              {platform === "youtube" && (
-                <FieldLength id={titleId} value={post.title} limit={100} />
-              )}
+              Custom {captionLabel.toLowerCase()}
+              <FieldLength
+                id={captionId}
+                value={currentCaption}
+                limit={captionLimit[platform]}
+                utf16={platform === "tiktok"}
+              />
             </span>
-            <input
-              id={titleId}
-              type="text"
-              name="title"
-              value={post.title}
-              maxlength={platform === "youtube" ? 100 : 500}
-            />
+            <textarea id={captionId} name="caption" rows={3}>
+              {textareaContent(currentCaption)}
+            </textarea>
           </label>
-        )}
-        <label class="field text-override">
-          <span class="field-heading">
-            Custom {captionLabel.toLowerCase()}
-            <FieldLength
-              id={captionId}
-              value={post.caption}
-              limit={captionLimit[platform]}
-              utf16={platform === "tiktok"}
-            />
-          </span>
-          <textarea id={captionId} name="caption" rows={3}>
-            {textareaContent(post.caption)}
-          </textarea>
-        </label>
-      </div>
+        </div>
+      </details>
       {platform === "youtube" && (
         <>
           <label class="field">
@@ -1068,12 +1141,14 @@ function PostDraft({
 function PostPanel({
   post,
   clip,
+  legacy,
   timeZone,
   creator,
   issue,
 }: {
   post: PostView;
   clip: ClipSummary;
+  legacy: boolean;
   timeZone: string;
   creator: CreatorInfo | undefined;
   issue?: string | undefined;
@@ -1153,10 +1228,11 @@ function PostPanel({
             action={action}
             creator={creator}
             clip={clip}
+            legacy={legacy}
           />
         ) : (
           <div class="stack">
-            {post.title && (
+            {post.platform === "youtube" && post.title && (
               <label class="field">
                 Saved title <input value={post.title} readonly />
               </label>
@@ -1166,7 +1242,11 @@ function PostPanel({
                 ? "Saved description"
                 : "Saved caption"}{" "}
               <textarea rows={2} readonly>
-                {textareaContent(post.caption)}
+                {textareaContent(
+                  post.platform === "tiktok"
+                    ? post.caption || post.title
+                    : post.caption,
+                )}
               </textarea>
             </label>
             {post.options.privacy && (
@@ -1203,7 +1283,7 @@ function PostPanel({
                 <Action
                   form={scheduleId}
                   value={tiktok ? "schedule_preview" : "schedule"}
-                  primary
+                  variant="primary"
                   disabled={!canDispatch}
                 >
                   Schedule
@@ -1495,7 +1575,7 @@ function ClipMedia({
         >
           <fieldset class="clip-presets toolbar" disabled={!canTreat}>
             <legend class="sr-only">Preset</legend>
-            <label>
+            <label class="button">
               <input
                 name="preset"
                 type="radio"
@@ -1504,7 +1584,7 @@ function ClipMedia({
               />{" "}
               Crop
             </label>
-            <label>
+            <label class="button">
               <input
                 name="preset"
                 type="radio"
@@ -1514,7 +1594,7 @@ function ClipMedia({
               Blur fit
             </label>
             {canFormat && (
-              <label data-custom-format-option="" hidden>
+              <label class="button" data-custom-format-option="" hidden>
                 <input
                   name="preset"
                   type="radio"
@@ -1589,7 +1669,7 @@ function ClipMedia({
             </span>
           </p>
           <div class="toolbar">
-            <Action value="treat" primary disabled={!canTreat}>
+            <Action value="treat" variant="primary" disabled={!canTreat}>
               <span data-treatment-save-label="">Save framing</span>
             </Action>
             <button type="reset" disabled={!canTreat}>
@@ -1601,7 +1681,7 @@ function ClipMedia({
             <Action value="approve" disabled={!clip.hasExport || clip.approved}>
               Approve
             </Action>
-            <Action value="reject" disabled={!canReject}>
+            <Action value="reject" variant="danger" disabled={!canReject}>
               Reject
             </Action>
           </div>
@@ -1688,7 +1768,7 @@ function PublishConfirmation({
           </p>
         )}
         <form
-          class="toolbar"
+          class="toolbar dialog-actions"
           method="post"
           action={`${uiClipPath(clip.id)}/posts/${post.platform}`}
         >
@@ -1699,17 +1779,17 @@ function PublishConfirmation({
               <input type="hidden" name="reviewRender" value={clip.version} />
             </>
           )}
-          <Action value={when ? "schedule" : "publish"} primary>
-            {when ? "Confirm schedule" : "Publish"}
-          </Action>
           <a
-            class="dialog-action"
+            class="button"
             data-publish-cancel=""
             href={`${clipPath(clip.id)}#${post.platform}`}
             autofocus
           >
             Cancel
           </a>
+          <Action value={when ? "schedule" : "publish"} variant="primary">
+            {when ? "Confirm schedule" : "Publish"}
+          </Action>
         </form>
       </div>
     </dialog>
@@ -1720,13 +1800,13 @@ export function ClipPage({
   clip,
   posts,
   sharedCaption,
-  sharedTitle,
+  sharedHashtags,
   layout,
   formats,
   formatSource,
   templates,
   submittedSharedCaption,
-  submittedSharedTitle,
+  submittedSharedHashtags,
   draftError,
   draftNotice,
   timeZone,
@@ -1761,6 +1841,9 @@ export function ClipPage({
       >
         <a class="button" href="/" aria-label="Back to Queue">
           <Icon name="back" /> Queue
+        </a>
+        <a class="button clip-text-link" href="#shared-draft">
+          Edit text
         </a>
         <nav class="clip-pager toolbar" aria-label="Adjacent clips">
           {previous ? (
@@ -1828,7 +1911,8 @@ export function ClipPage({
           <SharedDraft
             clip={clip}
             sharedCaption={submittedSharedCaption ?? sharedCaption}
-            sharedTitle={submittedSharedTitle ?? sharedTitle}
+            sharedHashtags={sharedHashtags}
+            submittedSharedHashtags={submittedSharedHashtags}
             templates={templates}
             draftError={draftError}
             draftNotice={draftNotice}
@@ -1863,6 +1947,7 @@ export function ClipPage({
               key={post.id}
               post={post}
               clip={clip}
+              legacy={sharedHashtags === null}
               timeZone={timeZone}
               creator={creator}
               issue={

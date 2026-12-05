@@ -35,6 +35,7 @@ export const clips = sqliteTable("clips", {
     .default(false),
   sharedCaption: text("shared_caption").notNull().default(""),
   sharedTitle: text("shared_title").notNull().default(""),
+  sharedHashtags: text("shared_hashtags"),
   version: integer().notNull().default(1),
   approvedVersion: integer("approved_version"),
   rejectedAt: integer("rejected_at"),
@@ -132,6 +133,7 @@ export const postTemplates = sqliteTable("caption_templates", {
   name: text().primaryKey(),
   caption: text().notNull(),
   title: text(),
+  hashtags: text(),
   youtubeTitle: text("youtube_title"),
   drafts: text({ mode: "json" }).$type<TemplateDrafts>(),
 });

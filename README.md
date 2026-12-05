@@ -9,15 +9,16 @@ You need [Bun](https://bun.com/) 1.3.13 or later, plus `ffmpeg` and `ffprobe` on
 1. Run `bun install --frozen-lockfile`. Copy `.env.example` to `.env`, restrict it to your user (`chmod 600 .env`), and fill the three required secrets. Generate each separately with `openssl rand -hex 32`.
 2. Run `bun run start`. Open `http://127.0.0.1:7432` and sign in as `admin` with `SHUCLIPS_API_TOKEN` as the password. The sign-in form works with password managers; the CLI and worker still use their own tokens.
 3. In a second terminal, run `bun run worker`. Drop videos on Queue or choose files. **Blur fit** keeps the whole frame and HUD; **Crop** fills 9:16. **Normalize volume** is on for new clips. Saving a changed treatment creates a new export without touching the source. Exports keep the first audio track, if present, and the source frame rate up to 60 fps. Existing export versions retain their original audio treatment.
-4. Review and approve the export. Use **Templates** to reuse a shared title and caption, custom platform text, and posting settings. A template can also confirm TikTok music usage for Calendar auto-fill. Only reuse a template with that box checked when the clip’s music is covered. Scheduling or publishing a single TikTok post still asks for confirmation. Queued and published posts keep their saved text, settings, and export.
+4. Review and approve the export. Enter a **Caption** and optional **Hashtags** on the clip or reuse them from **Templates**. YouTube uses the caption as the title and hashtags as the description. TikTok and Instagram put the hashtags below the caption. Keep platform-specific text and settings under each platform. Use **Duplicate template** to copy a saved template without changing it.
+5. A template can confirm TikTok music usage for Calendar auto-fill. Only reuse a template with that box checked when the clip’s music is covered. Scheduling or publishing a single TikTok post still asks for confirmation. Queued and published posts keep their saved text, settings, and export.
 
 The server starts uploading at the slot in `SHUCLIPS_TIME_ZONE`; platform processing determines when the post becomes visible. By default, an unstarted slot missed by more than 15 minutes waits for a retry. Changing a treatment does not replace an export already scheduled. For unknown publish outcomes, verify the platform first and record the post URL in Clip. Automatic retries do not send a second final publish request when the first may have landed.
 
 ### Reuse a video layout
 
-1. In **Formats**, choose a reference clip and load a starting point or use **Draw gameplay crop** to frame the action. Gameplay fills the width of the vertical export, with blur above and below.
+1. In **Formats**, choose a reference clip and use **Draw gameplay crop** to frame the action. Gameplay fills the width of the vertical export, with blur above and below.
 2. Draw, move, or resize the source selections for gameplay and the optional kill feed. The vertical preview controls where they appear in the export; use **Center feed horizontally** to align the feed to the frame.
-3. Use **Save as format** to keep a reusable copy. In Clip → Treatment, choose **Custom format**, pick the saved format and select **Save & render**. **Adjust layout** changes the framing for that clip only. Updating or deleting a saved format does not change an earlier render or a scheduled post.
+3. Use **Save format** to keep a reusable layout or **Duplicate format** to copy a saved layout. In Clip → Framing, choose **Custom format**, pick the saved format and select **Save & render**. **Adjust layout** changes the framing for that clip only. Updating or deleting a saved format does not change an earlier render or a scheduled post.
 
 Upgrade the worker along with the server. Older workers can still handle ordinary renders they support, but skip jobs that require normalization or custom formats they do not support.
 

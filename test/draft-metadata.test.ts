@@ -60,24 +60,27 @@ function fixture() {
   return { db, id, drafts: scheduler(db) };
 }
 
+function databaseBefore(root: string, lastMigration: number) {
+  const full = new URL("../src/db/migrations/", import.meta.url).pathname;
+  const old = join(root, "migrations");
+  mkdirSync(join(old, "meta"), { recursive: true });
+  const journal = JSON.parse(
+    readFileSync(join(full, "meta", "_journal.json"), "utf8"),
+  );
+  journal.entries = journal.entries.filter(
+    (entry: { idx: number }) => entry.idx <= lastMigration,
+  );
+  writeFileSync(join(old, "meta", "_journal.json"), JSON.stringify(journal));
+  for (const { tag } of journal.entries)
+    copyFileSync(join(full, `${tag}.sql`), join(old, `${tag}.sql`));
+  return openDb(join(root, "db.sqlite"), old);
+}
+
 test("0003 file upgrade keeps legacy title bytes, payloads, and fallback", () => {
   const root = mkdtempSync(join(tmpdir(), "shuclips-metadata-"));
   try {
-    const full = new URL("../src/db/migrations/", import.meta.url).pathname;
-    const old = join(root, "migrations");
-    mkdirSync(join(old, "meta"), { recursive: true });
-    const journal = JSON.parse(
-      readFileSync(join(full, "meta", "_journal.json"), "utf8"),
-    );
-    journal.entries = journal.entries.filter(
-      (entry: { idx: number }) => entry.idx <= 3,
-    );
-    writeFileSync(join(old, "meta", "_journal.json"), JSON.stringify(journal));
-    for (const { tag } of journal.entries)
-      copyFileSync(join(full, `${tag}.sql`), join(old, `${tag}.sql`));
-    const file = join(root, "db.sqlite");
     const title = "  Custom\r\n題🎥  ";
-    const legacy = openDb(file, old);
+    const legacy = databaseBefore(root, 3);
     try {
       legacy.$client.exec(`
         INSERT INTO clips (id,sha256,original_name,duration,width,height,fps,created_at)
@@ -98,7 +101,7 @@ test("0003 file upgrade keeps legacy title bytes, payloads, and fallback", () =>
     } finally {
       legacy.$client.close();
     }
-    const db = openDb(file);
+    const db = openDb(join(root, "db.sqlite"));
     try {
       expect(getClip(db, "old").sharedTitle).toBe("");
       expect(getPostTemplate(db, "legacy").title).toBeNull();
@@ -151,6 +154,82 @@ test("0003 file upgrade keeps legacy title bytes, payloads, and fallback", () =>
         titleOverride: true,
         renderId: "pin",
       });
+    } finally {
+      db.$client.close();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("0004 file upgrade leaves legacy text and templates alone until the author switches", () => {
+  const root = mkdtempSync(join(tmpdir(), "shuclips-caption-upgrade-"));
+  try {
+    const old = databaseBefore(root, 4);
+    try {
+      old.$client.exec(`
+        INSERT INTO clips (id,sha256,original_name,duration,width,height,fps,shared_caption,shared_title,created_at)
+          VALUES ('old','old','old.mp4',10,1080,1920,30,'Earlier description #old','Earlier title',1);
+        INSERT INTO posts (id,clip_id,platform,title,caption,updated_at)
+          VALUES ('yt','old','youtube','Earlier title','Earlier description #old',1);
+        INSERT INTO posts (id,clip_id,platform,title,title_override,caption,options,updated_at)
+          VALUES ('tt','old','tiktok','Custom short caption',1,'','{ "consent":true, "privacy":"SELF_ONLY" }',1);
+        INSERT INTO caption_templates (name,caption,title)
+          VALUES ('Earlier','Saved description #raw','Saved title');
+      `);
+    } finally {
+      old.$client.close();
+    }
+    const db = openDb(join(root, "db.sqlite"));
+    try {
+      expect(getClip(db, "old")).toMatchObject({
+        sharedHashtags: null,
+        sharedTitle: "Earlier title",
+        sharedCaption: "Earlier description #old",
+      });
+      expect(getPostTemplate(db, "Earlier")).toMatchObject({
+        hashtags: null,
+        title: "Saved title",
+        caption: "Saved description #raw",
+      });
+      const tt = getPost(db, "old", "tiktok");
+      expect(tt).toMatchObject({
+        title: "Custom short caption",
+        titleOverride: true,
+        caption: "",
+        options: '{ "consent":true, "privacy":"SELF_ONLY" }',
+      });
+      const drafts = scheduler(db);
+      drafts.caption("old", "tiktok", {
+        caption: "",
+        captionSource: "override",
+      });
+      expect(getPost(db, "old", "tiktok")).toMatchObject({
+        title: "",
+        caption: "",
+        captionOverride: true,
+      });
+      drafts.caption("old", "tiktok", { captionSource: "shared" });
+      drafts.applyTemplate("old", "Earlier");
+      expect(getPost(db, "old", "youtube")).toMatchObject({
+        title: "Saved title",
+        caption: "Saved description #raw",
+      });
+      // Switch an old draft explicitly. Inline hashtags remain in its authored caption.
+      drafts.saveSharedDraft("old", {
+        caption: "Saved description #raw",
+        hashtags: "#new",
+      });
+      expect(getPost(db, "old", "youtube")).toMatchObject({
+        title: "Saved description #raw",
+        caption: "#new",
+      });
+      expect(getPost(db, "old", "tiktok")).toMatchObject({
+        title: "",
+        titleOverride: false,
+        caption: "Saved description #raw\n\n#new",
+      });
+      expect(getPostTemplate(db, "Earlier").hashtags).toBeNull();
     } finally {
       db.$client.close();
     }

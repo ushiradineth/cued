@@ -17,7 +17,7 @@ export function FormatControls({
   layout: VideoLayout | null;
   source: { id: string; name: string } | null;
 }) {
-  const deleted = source && !choices.some(({ id }) => id === source.id);
+  const snapshot = source && !choices.some(({ id }) => id === source.id);
   const tools = (
     <div class="stack format-adjustments">
       <div class="stack format-control-group">
@@ -80,6 +80,7 @@ export function FormatControls({
     <section
       class="stack format-tools"
       data-format-tools={library ?? ""}
+      data-format-source-name={source?.name}
       hidden
       aria-label="Video format controls"
     >
@@ -89,46 +90,41 @@ export function FormatControls({
         value={layout ? JSON.stringify(layout) : ""}
       />
       <input type="hidden" name="formatId" value={source?.id ?? ""} />
-      <div class="format-picker">
+      {library && (
+        <p class="muted" data-format-empty="" hidden={choices.length > 0}>
+          No saved formats yet. Adjust the layout below, then name it and save
+          it as a new format.
+        </p>
+      )}
+      {!library && !choices.length && !source && (
+        <p class="muted">
+          No saved formats.{" "}
+          <a href={`/formats?clip=${clipId}`}>Create a format</a> or adjust this
+          clip below.
+        </p>
+      )}
+      <div class="format-picker" hidden={!choices.length && !source}>
         <label class="field">
           Video format
           <select data-format-choice="">
             <option value="" selected={!source}>
-              {library ? "New format" : "Custom layout"}
+              {library ? "New format" : "Clip’s custom layout"}
             </option>
-            {deleted && (
+            {snapshot && (
               <option value={source.id} selected>
-                {source.name} (deleted)
+                {source.name} (clip snapshot)
               </option>
             )}
-            <optgroup label="Starting points">
-              {choices
-                .filter((format) => !format.editable)
-                .map((format) => (
-                  <option
-                    key={format.id}
-                    value={format.id}
-                    selected={source?.id === format.id}
-                    data-layout={JSON.stringify(format.layout)}
-                  >
-                    {format.name}
-                  </option>
-                ))}
-            </optgroup>
-            <optgroup label="Saved formats" data-format-saved="">
-              {choices
-                .filter((format) => format.editable)
-                .map((format) => (
-                  <option
-                    key={format.id}
-                    value={format.id}
-                    selected={source?.id === format.id}
-                    data-layout={JSON.stringify(format.layout)}
-                  >
-                    {format.name}
-                  </option>
-                ))}
-            </optgroup>
+            {choices.map((format) => (
+              <option
+                key={format.id}
+                value={format.id}
+                selected={source?.id === format.id}
+                data-layout={JSON.stringify(format.layout)}
+              >
+                {format.name}
+              </option>
+            ))}
           </select>
         </label>
         {clipId && (
@@ -151,27 +147,35 @@ export function FormatControls({
       )}
       {library && (
         <div class="stack format-library format-control-group">
-          <h3>Save format</h3>
+          <h3>Save layout</h3>
           <label class="field">
             Format name
             <input type="text" maxlength={64} data-format-name="" />
           </label>
-          <div class="toolbar">
+          <div class="toolbar format-library-actions">
             <button
               type="button"
               class="primary-action"
               data-format-action="save"
             >
-              Save as new
+              Save format
             </button>
-            <button type="button" data-format-action="update" disabled>
-              Update saved format
+            <button
+              type="button"
+              class="primary-action"
+              data-format-action="update"
+              hidden
+            >
+              Save changes
+            </button>
+            <button type="button" data-format-action="duplicate" hidden>
+              Duplicate format
             </button>
             <button
               type="button"
               class="danger-action"
               data-format-action="delete"
-              disabled
+              hidden
             >
               Delete format
             </button>

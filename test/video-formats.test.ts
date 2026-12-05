@@ -1,12 +1,18 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { loadConfig } from "../src/config";
 import { openDb } from "../src/db/client";
+import { clips } from "../src/db/schema";
 import { addClip, currentRender, getClip } from "../src/domain/clips";
-import { displayedFormat, listVideoFormats } from "../src/domain/formats";
+import {
+  displayedFormat,
+  listVideoFormats,
+  selectedFormat,
+} from "../src/domain/formats";
 import { getPost } from "../src/domain/posts";
 import { MediaStore } from "../src/media/store";
 import {
@@ -26,6 +32,23 @@ const layout = {
   },
 };
 
+test("a fresh format library has no choices but a clip keeps its historical format reference", () => {
+  const db = openDb(":memory:");
+  try {
+    const source = { id: "overwatch", name: "Overwatch 2 · centered feed" };
+    expect(listVideoFormats(db)).toEqual([]);
+    expect(displayedFormat(listVideoFormats(db), source, layout)).toEqual(
+      source,
+    );
+    expect(selectedFormat(db, source.id, source)).toEqual(source);
+    expect(() => selectedFormat(db, source.id, null)).toThrow(
+      "That video format is no longer available.",
+    );
+  } finally {
+    db.$client.close();
+  }
+});
+
 test("video formats are reusable copies and only a capable worker claims a custom render", async () => {
   const dir = await mkdtemp(join(tmpdir(), "shuclips-format-"));
   const db = openDb(":memory:");
@@ -35,7 +58,8 @@ test("video formats are reusable copies and only a capable worker claims a custo
     SHUCLIPS_WORKER_TOKEN: "w".repeat(32),
     SHUCLIPS_TOKEN_KEY: "11".repeat(32),
   });
-  const { app } = createApp(db, config, new MediaStore(dir, 0));
+  const media = new MediaStore(dir, 0);
+  const { app } = createApp(db, config, media);
   const ingest = (normalizeAudio = false) => {
     const id = crypto.randomUUID();
     const now = Date.now();
@@ -68,6 +92,13 @@ test("video formats are reusable copies and only a capable worker claims a custo
     });
   const lib = (clipId: string, data: object) =>
     api(`/ui/formats/${clipId}`, data);
+  const page = async (url: string) => {
+    const response = await app.request(url, {
+      headers: { Authorization: `Bearer ${config.apiToken}` },
+    });
+    expect(response.status).toBe(200);
+    return response.text();
+  };
   const apply = (clipId: string, chosen: unknown, formatId?: string) =>
     app.request(`/ui/clips/${clipId}`, {
       method: "POST",
@@ -80,6 +111,11 @@ test("video formats are reusable copies and only a capable worker claims a custo
       }),
     });
   try {
+    expect(await page("/formats")).toContain("Upload clips in Queue");
+    // These pages check the source path but don't open the video.
+    await writeFile(media.original(id), "");
+    expect(await page(`/clips/${id}`)).toContain("Create a format");
+    expect(await page(`/formats?clip=${id}`)).toContain("No saved formats yet");
     const created = await lib(id, { action: "save", name: "Clutch", layout });
     expect(created.status).toBe(201);
     const { format } = z
@@ -170,6 +206,23 @@ test("video formats are reusable copies and only a capable worker claims a custo
     expect((await apply(other, next, format.id)).status).toBe(303);
     expect(getClip(db, other).version).toBe(2);
 
+    const historical = { id: "overwatch", name: "Overwatch 2 · centered feed" };
+    db.update(clips)
+      .set({ formatSource: historical })
+      .where(eq(clips.id, id))
+      .run();
+    expect(await page(`/clips/${id}`)).toContain(
+      `${historical.name} (clip snapshot)`,
+    );
+    expect((await apply(other, next, historical.id)).status).toBe(409);
+    expect((await apply(id, layout, historical.id)).status).toBe(303);
+    expect(getClip(db, id)).toMatchObject({
+      version: 2,
+      formatSource: historical,
+      layout,
+    });
+    expect(currentRender(db, getClip(db, id))?.layout).toEqual(layout);
+
     const plain = ingest();
     const claim = async (
       name: string,
@@ -208,6 +261,40 @@ test("video formats are reusable copies and only a capable worker claims a custo
         geometry: { overlay: null },
       },
     });
+
+    const originalName = "x".repeat(64);
+    const row = z.object({
+      id: z.uuid(),
+      name: z.string(),
+      layout: z.unknown(),
+    });
+    const parseFormat = async (response: Response) =>
+      z.object({ format: row }).parse(await response.json()).format;
+    const original = await parseFormat(
+      await lib(id, { action: "save", name: originalName, layout }),
+    );
+    const duplicate = { action: "duplicate", id: original.id };
+    const firstResponse = await lib(id, {
+      ...duplicate,
+      name: "Unsaved edits",
+      layout: next,
+    });
+    expect(firstResponse.ok).toBe(true);
+    const first = await parseFormat(firstResponse);
+    const second = await parseFormat(await lib(id, duplicate));
+    expect(new Set([original.id, first.id, second.id]).size).toBe(3);
+    expect(first).toMatchObject({
+      name: `${"x".repeat(59)} copy`,
+      layout,
+    });
+    expect(second).toMatchObject({
+      name: `${"x".repeat(57)} copy 2`,
+      layout,
+    });
+    expect(listVideoFormats(db)).toEqual(
+      expect.arrayContaining([original, first, second]),
+    );
+    expect((await lib(id, { ...duplicate, id: format.id })).status).toBe(404);
   } finally {
     db.$client.close();
     await rm(dir, { recursive: true, force: true });

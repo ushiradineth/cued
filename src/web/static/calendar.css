@@ -2,11 +2,6 @@
   gap: 0.25rem;
   flex-wrap: nowrap;
 }
-.calendar-controls .button[aria-current="page"] {
-  background: var(--hover);
-  border-color: var(--focus);
-  color: var(--link);
-}
 .calendar-workspace {
   display: grid;
   grid-template-columns: minmax(0, 1fr) clamp(14rem, 19vw, 18rem);
@@ -162,17 +157,13 @@
   border-block-end: 1px solid var(--line);
   padding: 0.625rem 0;
 }
-.calendar-unscheduled h2,
-.calendar-autofill summary {
-  font-size: 0.9375rem;
-  font-weight: 650;
-  margin: 0;
-}
 .calendar-unscheduled h2 {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
   gap: 0.5rem;
+  font-size: 0.9375rem;
+  font-weight: 650;
 }
 .calendar-unscheduled > p,
 .calendar-hint {
@@ -203,9 +194,6 @@
 .calendar-unscheduled li a:focus-visible {
   outline-offset: -2px;
 }
-.calendar-autofill summary {
-  cursor: pointer;
-}
 .calendar-fill-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -216,25 +204,6 @@
 .calendar-fill-form > :not(.field) {
   grid-column: 1 / -1;
   margin: 0;
-}
-:is(.calendar-fill-form, #calendar-entry) .field {
-  display: grid;
-  align-content: start;
-  gap: 0.25rem;
-  min-inline-size: 0;
-}
-.calendar-fill-form :is(input:not([type="checkbox"]), select),
-#calendar-entry input[type="datetime-local"] {
-  box-sizing: border-box;
-  inline-size: 100%;
-  min-inline-size: 0;
-  min-block-size: 2rem;
-  background: var(--paper);
-  border: 1px solid var(--edge);
-  border-radius: var(--radius);
-  padding-inline: 0.375rem;
-  font: inherit;
-  color: var(--ink);
 }
 .calendar-stagger {
   display: flex;
@@ -248,31 +217,12 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0.25rem 0.625rem;
-  min-inline-size: 0;
-  padding: 0.125rem 0 0;
-  border: 0;
 }
 .calendar-platforms legend {
-  padding: 0;
   color: var(--muted);
-}
-.calendar-platforms label:not([hidden]) {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-}
-.calendar-platforms input {
-  margin: 0;
-  accent-color: var(--focus);
-}
-#calendar-entry [hidden] {
-  display: none;
 }
 #calendar-entry [data-entry-name] {
   overflow-wrap: anywhere;
-}
-#calendar-entry > .toolbar {
-  margin-block-start: 0.75rem;
 }
 @media (max-width: 58rem) {
   .calendar-workspace {
