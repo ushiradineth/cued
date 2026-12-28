@@ -833,60 +833,90 @@ if (uploadPanel) {
 
 initQueue();
 
-for (const form of document.querySelectorAll('[data-post-draft="tiktok"]')) {
-  const panel = form.closest("[data-platform-panel]");
-  const disclosure = form.elements.namedItem("discloseCommercial");
-  const organic = form.elements.namedItem("brandOrganic");
-  const branded = form.elements.namedItem("brandContent");
-  const privacy = form.elements.namedItem("privacy");
-  const consent = form.elements.namedItem("consent");
-  const buttons = [
-    ...panel.querySelectorAll(
-      'button[value="schedule_preview"], button[value="publish_preview"]',
-    ),
-  ];
-  const blocked = buttons.map((button) => button.disabled);
-  function updateCommercial() {
-    form.querySelector("[data-commercial-choices]").hidden =
-      !disclosure.checked;
-    branded.disabled = privacy.value === "SELF_ONLY";
-    const privateOption = privacy.querySelector(
-      'option[data-creator-privacy][value="SELF_ONLY"]',
+const initializedTikTokDrafts = new WeakSet();
+function initTikTokDrafts() {
+  for (const form of document.querySelectorAll('[data-post-draft="tiktok"]')) {
+    if (initializedTikTokDrafts.has(form)) continue;
+    initializedTikTokDrafts.add(form);
+    const panel = form.closest("[data-platform-panel]");
+    const disclosure = form.elements.namedItem("discloseCommercial");
+    const organic = form.elements.namedItem("brandOrganic");
+    const branded = form.elements.namedItem("brandContent");
+    const privacy = form.elements.namedItem("privacy");
+    const buttons = [
+      ...panel.querySelectorAll(
+        'button[value="schedule_preview"], button[value="publish_preview"]',
+      ),
+    ];
+    const blocked = buttons.map((button) => button.disabled);
+    const unsaved = panel.querySelector("[data-tiktok-unsaved]");
+    const shared = document.querySelector(
+      "#shared-draft form:not([data-template-apply])",
     );
-    if (privateOption) {
-      privateOption.disabled = branded.checked;
-      privateOption.title = branded.checked
-        ? "Branded content visibility cannot be set to private."
-        : "";
-    }
-    form.querySelector("[data-private-brand-reason]").hidden =
-      privacy.value !== "SELF_ONLY" && !branded.checked;
-    const missing = disclosure.checked && !organic.checked && !branded.checked;
-    form.querySelector("[data-disclosure-label]").textContent = missing
-      ? "You need to indicate if your content promotes yourself, a third party, or both."
-      : branded.checked
-        ? "Your video will be labeled as 'Paid partnership'"
-        : organic.checked
-          ? "Your video will be labeled as 'Promotional content'"
+    const forms = [form, shared].filter(Boolean);
+    const value = (input) =>
+      ["checkbox", "radio"].includes(input.type) ? input.checked : input.value;
+    const loaded = forms.flatMap((draft) =>
+      [
+        ...draft.querySelectorAll(
+          'input:not([type="hidden"]), select, textarea',
+        ),
+      ].map((input) => [input, value(input)]),
+    );
+    function updateCommercial() {
+      form.querySelector("[data-commercial-choices]").hidden =
+        !disclosure.checked;
+      branded.disabled = privacy.value === "SELF_ONLY";
+      const privateOption = privacy.querySelector(
+        'option[data-creator-privacy][value="SELF_ONLY"]',
+      );
+      if (privateOption) {
+        privateOption.disabled = branded.checked;
+        privateOption.title = branded.checked
+          ? "Branded content visibility cannot be set to private."
           : "";
-    buttons.forEach((button, index) => {
-      button.disabled =
-        blocked[index] ||
-        missing ||
-        (branded.checked && privacy.value === "SELF_ONLY");
-      button.title = missing
-        ? "You need to indicate if your content promotes yourself, a third party, or both."
-        : "";
-    });
-  }
-  for (const input of [disclosure, organic, branded, privacy])
-    input.addEventListener("change", () => {
-      consent.checked = false;
-      if (!disclosure.checked) {
-        organic.checked = false;
-        branded.checked = false;
       }
-      updateCommercial();
-    });
-  updateCommercial();
+      form.querySelector("[data-private-brand-reason]").hidden =
+        privacy.value !== "SELF_ONLY" && !branded.checked;
+      const missing =
+        disclosure.checked && !organic.checked && !branded.checked;
+      form.querySelector("[data-disclosure-label]").textContent = missing
+        ? "You need to indicate if your content promotes yourself, a third party, or both."
+        : branded.checked
+          ? "Your video will be labeled as 'Paid partnership'"
+          : organic.checked
+            ? "Your video will be labeled as 'Promotional content'"
+            : "";
+      const dirty = loaded.some(
+        ([input, original]) => value(input) !== original,
+      );
+      unsaved.hidden = !dirty;
+      buttons.forEach((button, index) => {
+        button.disabled =
+          blocked[index] ||
+          dirty ||
+          missing ||
+          (branded.checked && privacy.value === "SELF_ONLY");
+        button.title = missing
+          ? "You need to indicate if your content promotes yourself, a third party, or both."
+          : "";
+      });
+    }
+    for (const input of [disclosure, organic, branded, privacy])
+      input.addEventListener("change", () => {
+        if (!disclosure.checked) {
+          organic.checked = false;
+          branded.checked = false;
+        }
+        updateCommercial();
+      });
+    for (const draft of forms) {
+      draft.addEventListener("input", updateCommercial);
+      draft.addEventListener("change", updateCommercial);
+      draft.addEventListener("reset", () => setTimeout(updateCommercial, 0));
+    }
+    updateCommercial();
+  }
 }
+initTikTokDrafts();
+document.addEventListener("htmx:afterSettle", initTikTokDrafts);

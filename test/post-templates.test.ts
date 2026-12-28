@@ -293,7 +293,7 @@ test("post templates copy saved captions, hashtags and options only to editable 
       action: "publish_preview",
     });
     expect(review.status).toBe(409);
-    expect(await review.text()).toContain("Try again later.");
+    expect(await review.text()).toContain("TikTok is not configured.");
     expect(getPost(db, target, "tiktok")).toEqual(appliedTikTok);
     expect(
       (await form(library, { action: "delete", original: "Ranked revised" }))

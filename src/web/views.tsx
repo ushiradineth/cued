@@ -46,9 +46,10 @@ export type ClipProps = {
   submittedSharedHashtags?: string | undefined;
   draftError?: string | undefined;
   draftNotice?: string | undefined;
+  postNotice?: string | undefined;
   timeZone: string;
   creator?: CreatorInfo | undefined;
-  message?: string | undefined;
+  creatorIssue?: string | undefined;
   error?: string | undefined;
   platform?: Platform | undefined;
   confirmation?:
@@ -1194,6 +1195,8 @@ function PostPanel({
   legacy,
   timeZone,
   creator,
+  creatorIssue,
+  notice,
   issue,
 }: {
   post: PostView;
@@ -1201,6 +1204,8 @@ function PostPanel({
   legacy: boolean;
   timeZone: string;
   creator: CreatorInfo | undefined;
+  creatorIssue?: string | undefined;
+  notice?: string | undefined;
   issue?: string | undefined;
 }) {
   const action = `${uiClipPath(clip.id)}/posts/${post.platform}`;
@@ -1212,7 +1217,7 @@ function PostPanel({
   const hasApprovedExport = clip.approved && clip.hasExport;
   const tiktok = post.platform === "tiktok";
   const tiktokIssue = tiktok
-    ? tiktokCreatorIssue(creator, post.options, clip.duration)
+    ? tiktokCreatorIssue(creator, post.options, clip.duration, creatorIssue)
     : undefined;
   const canDispatch = hasApprovedExport && !tiktokIssue;
   return (
@@ -1268,6 +1273,7 @@ function PostPanel({
           {issue}
         </p>
       )}
+      <Notice message={notice} />
       {post.error && <p class="form-error">{post.error}</p>}
       {post.note && <p>{post.note}</p>}
       <div class="post-content">
@@ -1309,7 +1315,12 @@ function PostPanel({
         <div class="stack post-actions">
           {editable && (
             <>
-              {!hasApprovedExport || tiktokIssue ? (
+              {tiktok && (
+                <p class="muted" role="status" data-tiktok-unsaved="" hidden>
+                  Save the draft before scheduling or publishing.
+                </p>
+              )}
+              {!hasApprovedExport || (tiktokIssue && tiktokIssue !== issue) ? (
                 <p class="muted">
                   {!hasApprovedExport
                     ? "Approve the export to schedule or publish."
@@ -1912,9 +1923,10 @@ export function ClipPage({
   submittedSharedHashtags,
   draftError,
   draftNotice,
+  postNotice,
   timeZone,
   creator,
-  message,
+  creatorIssue,
   error,
   platform,
   confirmation,
@@ -2053,9 +2065,11 @@ export function ClipPage({
               legacy={sharedHashtags === null}
               timeZone={timeZone}
               creator={creator}
+              creatorIssue={creatorIssue}
+              notice={post.platform === "tiktok" ? postNotice : undefined}
               issue={
                 (platform === post.platform ? error : undefined) ??
-                (post.platform === "tiktok" ? message : undefined)
+                (post.platform === "tiktok" ? creatorIssue : undefined)
               }
             />
           ))}

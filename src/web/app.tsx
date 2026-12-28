@@ -462,8 +462,27 @@ export function createApp(
         ? { encoder: render.encoder, size: render.size }
         : undefined,
     };
+    const target = data.posts.find((post) => post.platform === "tiktok");
+    if (
+      !target ||
+      !["draft", "cancelled", "queued", "uploading", "processing"].includes(
+        target.status,
+      )
+    )
+      return data;
+    if (!config.credentials.tiktok)
+      return {
+        ...data,
+        creatorIssue:
+          "TikTok is not configured. Configure TikTok before posting.",
+      };
     const account = vault.get("tiktok");
-    if (!account || !config.credentials.tiktok) return data;
+    if (!account)
+      return {
+        ...data,
+        creatorIssue:
+          "Connect TikTok in System before scheduling or publishing.",
+      };
     try {
       return {
         ...data,
@@ -472,7 +491,8 @@ export function createApp(
     } catch {
       return {
         ...data,
-        message: "TikTok creator information is unavailable. Try again later.",
+        creatorIssue:
+          "TikTok creator information is unavailable. Try again later.",
       };
     }
   };
@@ -523,6 +543,11 @@ export function createApp(
         draftNotice={
           c.req.query("templateApplied") === "1"
             ? "Template applied."
+            : undefined
+        }
+        postNotice={
+          c.req.query("musicConfirmationRequired") === "1"
+            ? "Draft saved. Confirm music usage again before scheduling or publishing."
             : undefined
         }
       />,
@@ -662,10 +687,16 @@ export function createApp(
       ) {
         const data = (checkedData = await viewClip(id));
         const post = data.posts.find((p) => p.platform === "tiktok");
+        if (!post || !["draft", "cancelled"].includes(post.status))
+          throw new Problem(
+            "An approved export and a ready draft are required.",
+            409,
+          );
         const issue = tiktokCreatorIssue(
           data.creator,
-          post?.options ?? {},
+          post.options,
           data.clip.duration,
+          data.creatorIssue,
         );
         if (issue) throw new Problem(issue, 409);
       }
@@ -706,6 +737,16 @@ export function createApp(
         );
       }
       action(postAction(form, id, platform));
+      if (
+        platform === "tiktok" &&
+        operation === "caption" &&
+        form.has("consent") &&
+        !JSON.parse(getPost(db, id, platform).options).consent
+      )
+        return c.redirect(
+          `/clips/${id}?musicConfirmationRequired=1#tiktok`,
+          303,
+        );
     } catch (issue) {
       const failure = formIssue(issue);
       if (failure.status === 404) throw issue;

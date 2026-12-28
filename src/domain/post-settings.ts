@@ -146,9 +146,9 @@ export function tiktokCreatorIssue(
   creator: { privacy: string[]; maxDuration: number } | undefined,
   options: Options,
   duration: number,
+  unavailableMessage = "TikTok creator information is unavailable. Try again later.",
 ): string | undefined {
-  if (!creator)
-    return "TikTok creator information is unavailable. Try again later.";
+  if (!creator) return unavailableMessage;
   if (!options.privacy) return "Choose TikTok visibility.";
   if (!creator.privacy.includes(options.privacy))
     return "This TikTok account doesn’t offer the saved visibility.";

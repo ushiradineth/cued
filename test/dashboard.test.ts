@@ -8,6 +8,7 @@ import { openDb } from "../src/db/client";
 import { jobs, posts, renders } from "../src/db/schema";
 import { addClip, setReview } from "../src/domain/clips";
 import { localDate, localToMillis, plusDays } from "../src/domain/time";
+import { getPost, tiktokConsentProof } from "../src/domain/posts";
 import { AccountVault } from "../src/jobs/accounts";
 import { MediaStore } from "../src/media/store";
 import { createApp } from "../src/web/app";
@@ -537,6 +538,221 @@ test("TikTok posting screens use fresh creator data and reject blocked preview a
     expect(calls.length).toBeGreaterThan(20);
   } finally {
     globalThis.fetch = originalFetch;
+    await f.close();
+  }
+});
+
+test("TikTok missing creator information gives distinct safe setup, connection and retry messages", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = Object.assign(
+    async () => {
+      calls++;
+      throw new Error("fixture-secret-token fixture-refresh-token");
+    },
+    { preconnect: () => {} },
+  );
+  try {
+    for (const reason of [
+      "unconfigured",
+      "disconnected",
+      "unavailable",
+    ] as const) {
+      const f = await fixture();
+      try {
+        const id = f.clip("fixture.mp4");
+        if (reason === "unconfigured") delete f.config.credentials.tiktok;
+        if (reason === "unavailable")
+          f.vault.store("tiktok", {
+            id: "fixture",
+            accessToken: "fixture-secret-token",
+            refreshToken: "fixture-refresh-token",
+            scopes: ["video.publish"],
+            expiresAt: Date.now() + 3600_000,
+          });
+        const expected = {
+          unconfigured:
+            "TikTok is not configured. Configure TikTok before posting.",
+          disconnected:
+            "Connect TikTok in System before scheduling or publishing.",
+          unavailable:
+            "TikTok creator information is unavailable. Try again later.",
+        }[reason];
+        const before = calls;
+        for (const action of [
+          undefined,
+          "publish_preview",
+          "schedule_preview",
+          "publish",
+          "schedule",
+        ]) {
+          const result =
+            action === undefined
+              ? await f.get(`/clips/${id}`)
+              : await f.post(`/ui/clips/${id}/posts/tiktok`, {
+                  action,
+                  when: "2099-01-01T12:00",
+                  reviewDraft: "0",
+                  reviewRender: "1",
+                });
+          expect(result.status).toBe(action === undefined ? 200 : 409);
+          const html = await result.text();
+          expect(html).toContain(expected);
+          expect(html).not.toContain("fixture-secret-token");
+          expect(html).not.toContain("fixture-refresh-token");
+          const panel = html.match(
+            /<section id="tiktok"[\s\S]*?<\/section>/,
+          )![0];
+          expect(panel).toMatch(/value="publish_preview"[^>]*disabled=""/);
+          expect(panel).toMatch(/value="schedule_preview"[^>]*disabled=""/);
+          expect(html).not.toContain('<dialog id="publish-confirmation"');
+        }
+        expect(calls > before).toBe(reason === "unavailable");
+        setReview(f.db, id, false);
+        expect(await (await f.get(`/clips/${id}`)).text()).toContain(expected);
+      } finally {
+        await f.close();
+      }
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("TikTok queries creator info only for editable and pending post states", async () => {
+  const f = await fixture();
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = Object.assign(
+    async () => {
+      calls++;
+      throw new Error("fixture-secret-token");
+    },
+    { preconnect: () => {} },
+  );
+  try {
+    const id = f.clip("fixture.mp4");
+    f.vault.store("tiktok", {
+      id: "fixture",
+      accessToken: "fixture-secret-token",
+      scopes: ["video.publish"],
+      expiresAt: Date.now() + 3600_000,
+    });
+    for (const status of [
+      "draft",
+      "cancelled",
+      "queued",
+      "uploading",
+      "processing",
+      "published",
+      "failed",
+      "manual",
+      "needs_check",
+    ] as const) {
+      f.db
+        .update(posts)
+        .set({ status })
+        .where(and(eq(posts.clipId, id), eq(posts.platform, "tiktok")))
+        .run();
+      const before = calls;
+      const html = await (await f.get(`/clips/${id}`)).text();
+      const pending = [
+        "draft",
+        "cancelled",
+        "queued",
+        "uploading",
+        "processing",
+      ].includes(status);
+      expect(calls - before).toBe(pending ? 1 : 0);
+      expect(html.includes("TikTok creator information is unavailable.")).toBe(
+        pending,
+      );
+      if (!pending) {
+        const rejected = await f.post(`/ui/clips/${id}/posts/tiktok`, {
+          action: "publish_preview",
+        });
+        expect(rejected.status).toBe(409);
+        expect(await rejected.text()).not.toContain(
+          "TikTok creator information is unavailable.",
+        );
+        expect(calls).toBe(before);
+      }
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    await f.close();
+  }
+});
+
+test("TikTok saves warn when checked music confirmation is invalidated by new text or disclosure", async () => {
+  const f = await fixture();
+  try {
+    const id = f.clip("fixture.mp4");
+    const path = `/ui/clips/${id}/posts/tiktok`;
+    const consent = () =>
+      JSON.parse(getPost(f.db, id, "tiktok").options).consent;
+    const save = (
+      caption: string,
+      proof: string,
+      extra: Record<string, string> = {},
+    ) =>
+      f.post(path, {
+        action: "caption",
+        captionSource: "override",
+        caption,
+        privacy: "PUBLIC_TO_EVERYONE",
+        consent: "on",
+        consentProof: proof,
+        ...extra,
+      });
+    await save("Before", tiktokConsentProof("Before"));
+    expect(consent()).toBe(true);
+    const changed = await save("After", tiktokConsentProof("Before"));
+    expect(consent()).toBe(false);
+    expect(changed.status).toBe(303);
+    expect(changed.headers.get("Location")).toContain(
+      "musicConfirmationRequired=1",
+    );
+    const changedHtml = await (
+      await f.get(changed.headers.get("Location")!)
+    ).text();
+    expect(
+      changedHtml.match(/<section id="tiktok"[\s\S]*?<\/section>/)?.[0],
+    ).toContain(
+      "Draft saved. Confirm music usage again before scheduling or publishing.",
+    );
+    const reviewed = await save("After", tiktokConsentProof("After"));
+    expect(consent()).toBe(true);
+    expect(reviewed.headers.get("Location")).not.toContain(
+      "musicConfirmationRequired",
+    );
+    const disclosed = await save("After", tiktokConsentProof("After"), {
+      discloseCommercial: "on",
+      brandContent: "on",
+    });
+    expect(consent()).toBe(false);
+    expect(disclosed.headers.get("Location")).toContain(
+      "musicConfirmationRequired=1",
+    );
+    expect(
+      await (await f.get(disclosed.headers.get("Location")!)).text(),
+    ).toContain("Confirm music usage again");
+    const confirmed = await save(
+      "After",
+      tiktokConsentProof("After", {
+        discloseCommercial: true,
+        brandContent: true,
+      }),
+      { discloseCommercial: "on", brandContent: "on" },
+    );
+    expect(consent()).toBe(true);
+    expect(confirmed.headers.get("Location")).not.toContain(
+      "musicConfirmationRequired",
+    );
+    expect(
+      await (await f.get(confirmed.headers.get("Location")!)).text(),
+    ).not.toContain("Draft saved. Confirm music usage again");
+  } finally {
     await f.close();
   }
 });
