@@ -605,6 +605,7 @@ test("TikTok parses optional username and rejects HTTP 200 creator errors safely
         creatorInfo(account.accessToken, f.fetchMock),
       ).rejects.toMatchObject({
         message: "TikTok creator info: TikTok rejected the request.",
+        reason: "tiktok_post_unavailable",
       });
       f.done();
     }

@@ -294,6 +294,9 @@ export async function refresh(
   if (!account.refreshToken)
     throw new PlatformError(
       "Reconnect this account to refresh its access token.",
+      "failed",
+      undefined,
+      client.platform === "tiktok" ? "tiktok_reconnect" : undefined,
     );
   const common = {
     grant_type: "refresh_token",
@@ -310,13 +313,40 @@ export async function refresh(
     );
     return accountFromToken(result, account);
   }
-  const result = await call(
+  const response = await remote(
     request,
     tikToken,
     form({ ...common, client_key: client.clientId }),
-    tiktokToken,
     "TikTok token refresh",
   );
+  const value: unknown = await response.json().catch(() => undefined);
+  if ([408, 429].includes(response.status) || response.status >= 500)
+    requireOk(response, "TikTok token refresh");
+  const refusal = z
+    .object({
+      error: z.union([z.string(), z.object({ code: z.string() })]),
+    })
+    .safeParse(value);
+  if (
+    refusal.success &&
+    (refusal.data.error === "invalid_grant" ||
+      (typeof refusal.data.error !== "string" &&
+        refusal.data.error.code === "invalid_grant"))
+  )
+    throw new PlatformError(
+      "TikTok refresh was refused.",
+      "failed",
+      undefined,
+      "tiktok_reconnect",
+    );
+  requireOk(response, "TikTok token refresh");
+  const parsed = tiktokToken.safeParse(value);
+  if (!parsed.success)
+    throw new PlatformError(
+      "TikTok token refresh: unexpected response.",
+      "retry",
+    );
+  const result = parsed.data;
   if (result.open_id && result.open_id !== account.id)
     throw new PlatformError("TikTok refresh returned a different account.");
   return accountFromToken(result, account);

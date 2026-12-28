@@ -542,42 +542,96 @@ test("TikTok posting screens use fresh creator data and reject blocked preview a
   }
 });
 
-test("TikTok missing creator information gives distinct safe setup, connection and retry messages", async () => {
+test("TikTok creator failures explain next steps and block preview and publish", async () => {
   const originalFetch = globalThis.fetch;
   let calls = 0;
-  globalThis.fetch = Object.assign(
-    async () => {
-      calls++;
-      throw new Error("fixture-secret-token fixture-refresh-token");
-    },
-    { preconnect: () => {} },
-  );
   try {
-    for (const reason of [
-      "unconfigured",
-      "disconnected",
-      "unavailable",
-    ] as const) {
+    const cases = [
+      {
+        name: "unconfigured",
+        message: "TikTok is not configured. Configure TikTok before posting.",
+      },
+      {
+        name: "disconnected",
+        message: "Connect TikTok in System before scheduling or publishing.",
+      },
+      ...[
+        "missing_refresh",
+        "invalid_grant",
+        "access_token_invalid",
+        "scope_not_authorized",
+      ].map((name) => ({
+        name,
+        message: "Reconnect TikTok in System before scheduling or publishing.",
+      })),
+      ...[
+        "spam_risk_too_many_posts",
+        "spam_risk_user_banned_from_posting",
+        "reached_active_user_cap",
+      ].map((name) => ({
+        name,
+        message:
+          "TikTok isn't accepting posts from this account right now. Try again later.",
+      })),
+      ...[
+        "temporary_refresh_failure",
+        "temporary_refresh_network",
+        "temporary_refresh_5xx",
+        "malformed_creator_reply",
+        "network_failure",
+      ].map((name) => ({
+        name,
+        message: "TikTok creator information is unavailable. Try again later.",
+      })),
+    ] as const;
+    for (const item of cases) {
+      const reason = item.name;
+      globalThis.fetch = Object.assign(
+        async (input: RequestInfo | URL) => {
+          calls++;
+          const url = String(input);
+          if (reason === "network_failure")
+            throw new Error("fixture-secret-token fixture-refresh-token");
+          if (url.includes("/oauth/token/")) {
+            if (reason === "temporary_refresh_network")
+              throw new Error("fixture-secret-token fixture-refresh-token");
+            if (reason === "temporary_refresh_5xx")
+              return Response.json({}, { status: 503 });
+            if (reason === "invalid_grant")
+              return Response.json(
+                { error: "invalid_grant", error_description: "secret" },
+                { status: 400 },
+              );
+            if (reason === "temporary_refresh_failure")
+              return Response.json({}, { status: 429 });
+          }
+          if (reason === "malformed_creator_reply") return Response.json({});
+          return Response.json({
+            error: { code: reason, message: "fixture-secret-token" },
+          });
+        },
+        { preconnect: () => {} },
+      );
       const f = await fixture();
       try {
         const id = f.clip("fixture.mp4");
         if (reason === "unconfigured") delete f.config.credentials.tiktok;
-        if (reason === "unavailable")
+        if (reason !== "unconfigured" && reason !== "disconnected")
           f.vault.store("tiktok", {
             id: "fixture",
             accessToken: "fixture-secret-token",
-            refreshToken: "fixture-refresh-token",
+            ...(reason === "missing_refresh"
+              ? {}
+              : { refreshToken: "fixture-refresh-token" }),
             scopes: ["video.publish"],
-            expiresAt: Date.now() + 3600_000,
+            expiresAt:
+              reason === "missing_refresh" ||
+              reason === "invalid_grant" ||
+              reason.startsWith("temporary_refresh_")
+                ? Date.now() - 1000
+                : Date.now() + 3600_000,
           });
-        const expected = {
-          unconfigured:
-            "TikTok is not configured. Configure TikTok before posting.",
-          disconnected:
-            "Connect TikTok in System before scheduling or publishing.",
-          unavailable:
-            "TikTok creator information is unavailable. Try again later.",
-        }[reason];
+        const expected = item.message;
         const before = calls;
         for (const action of [
           undefined,
@@ -597,7 +651,10 @@ test("TikTok missing creator information gives distinct safe setup, connection a
                 });
           expect(result.status).toBe(action === undefined ? 200 : 409);
           const html = await result.text();
-          expect(html).toContain(expected);
+          expect(
+            html.replaceAll("&#39;", "'"),
+            `${reason} at ${action ?? "page"}`,
+          ).toContain(expected);
           expect(html).not.toContain("fixture-secret-token");
           expect(html).not.toContain("fixture-refresh-token");
           const panel = html.match(
@@ -607,9 +664,15 @@ test("TikTok missing creator information gives distinct safe setup, connection a
           expect(panel).toMatch(/value="schedule_preview"[^>]*disabled=""/);
           expect(html).not.toContain('<dialog id="publish-confirmation"');
         }
-        expect(calls > before).toBe(reason === "unavailable");
+        expect(calls > before).toBe(
+          reason !== "unconfigured" &&
+            reason !== "disconnected" &&
+            reason !== "missing_refresh",
+        );
         setReview(f.db, id, false);
-        expect(await (await f.get(`/clips/${id}`)).text()).toContain(expected);
+        expect(
+          (await (await f.get(`/clips/${id}`)).text()).replaceAll("&#39;", "'"),
+        ).toContain(expected);
       } finally {
         await f.close();
       }

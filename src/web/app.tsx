@@ -500,11 +500,17 @@ export function createApp(
         ...data,
         creator: await creatorInfo((await vault.live("tiktok")).accessToken),
       };
-    } catch {
+    } catch (error) {
+      const creatorIssue =
+        error instanceof PlatformError && error.reason === "tiktok_reconnect"
+          ? "Reconnect TikTok in System before scheduling or publishing."
+          : error instanceof PlatformError &&
+              error.reason === "tiktok_post_unavailable"
+            ? "TikTok isn't accepting posts from this account right now. Try again later."
+            : "TikTok creator information is unavailable. Try again later.";
       return {
         ...data,
-        creatorIssue:
-          "TikTok creator information is unavailable. Try again later.",
+        creatorIssue,
       };
     }
   };

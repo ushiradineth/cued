@@ -58,6 +58,7 @@ export class PlatformError extends Error {
     message: string,
     public readonly disposition: "retry" | "failed" | "needs_check" = "failed",
     public readonly delayMs?: number,
+    public readonly reason?: "tiktok_reconnect" | "tiktok_post_unavailable",
   ) {
     super(message);
     this.name = "PlatformError";
