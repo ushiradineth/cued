@@ -29,6 +29,10 @@ const token = z.object({
   scope: scopesField.optional(),
 });
 const tiktokToken = token.extend({ open_id: id.optional() });
+const tiktokRefreshError = z.object({
+  error: z.union([z.string(), z.object({ code: z.string() })]),
+});
+const tiktokRefreshResponse = z.union([tiktokToken, tiktokRefreshError]);
 const tiktokUser = z.object({
   data: z
     .object({
@@ -294,6 +298,9 @@ export async function refresh(
   if (!account.refreshToken)
     throw new PlatformError(
       "Reconnect this account to refresh its access token.",
+      "failed",
+      undefined,
+      client.platform === "tiktok" ? "tiktok_reconnect" : undefined,
     );
   const common = {
     grant_type: "refresh_token",
@@ -310,13 +317,41 @@ export async function refresh(
     );
     return accountFromToken(result, account);
   }
-  const result = await call(
+  const response = await remote(
     request,
     tikToken,
     form({ ...common, client_key: client.clientId }),
-    tiktokToken,
     "TikTok token refresh",
   );
+  try {
+    requireOk(response, "TikTok token refresh");
+  } catch (error) {
+    if (
+      error instanceof PlatformError &&
+      response.status >= 400 &&
+      response.status < 500 &&
+      ![408, 429].includes(response.status)
+    )
+      throw new PlatformError(
+        error.message,
+        error.disposition,
+        error.delayMs,
+        "tiktok_reconnect",
+      );
+    throw error;
+  }
+  const result = await read(
+    response,
+    tiktokRefreshResponse,
+    "TikTok token refresh",
+  );
+  if ("error" in result)
+    throw new PlatformError(
+      "TikTok token refresh: unexpected response.",
+      "retry",
+      undefined,
+      response.status === 200 ? "tiktok_reconnect" : undefined,
+    );
   if (result.open_id && result.open_id !== account.id)
     throw new PlatformError("TikTok refresh returned a different account.");
   return accountFromToken(result, account);

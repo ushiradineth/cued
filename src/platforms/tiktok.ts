@@ -47,6 +47,11 @@ const denied = new Set([
   "reached_active_user_cap",
   "unaudited_client_can_only_post_to_private_accounts",
 ]);
+const unavailableForPosting = new Set([
+  "spam_risk_too_many_posts",
+  "spam_risk_user_banned_from_posting",
+  "reached_active_user_cap",
+]);
 
 async function post<T>(
   request: typeof fetch,
@@ -86,10 +91,16 @@ async function post<T>(
       code === "internal_error" ||
       [408, 429].includes(response.status) ||
       response.status >= 500;
+    const reason = unavailableForPosting.has(code)
+      ? "tiktok_post_unavailable"
+      : ["access_token_invalid", "scope_not_authorized"].includes(code)
+        ? "tiktok_reconnect"
+        : undefined;
     throw new PlatformError(
       `${stage}: TikTok rejected the request.`,
       clear && !noSideEffect ? "needs_check" : retry ? "retry" : "failed",
       retryAfter(response),
+      reason,
     );
   }
   if (rejectedHttp) clear?.();
