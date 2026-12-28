@@ -20,6 +20,10 @@ import systemCss from "./static/system.css" with { type: "text" };
 import formatCss from "./static/format-editor.css" with { type: "text" };
 import js from "./static/app.js" with { type: "text" };
 import formatEditor from "./static/format-editor.js" with { type: "text" };
+import publicHome from "./site/index.html" with { type: "text" };
+import publicTerms from "./site/terms.html" with { type: "text" };
+import publicPrivacy from "./site/privacy.html" with { type: "text" };
+import publicSiteCss from "./site/site.css" with { type: "text" };
 import { browserGeometry } from "./geometry-asset" with { type: "macro" };
 import htmx from "htmx.org/dist/htmx.min.js" with { type: "text" };
 import shaScript from "js-sha256/build/sha256.min.js" with { type: "text" };
@@ -186,6 +190,14 @@ export function createApp(
       equal(isWorker ? config.workerToken : config.apiToken, header.slice(7));
     const cookie = !apiOnly && sessions.hasSession(c);
     if (!bearer && !cookie) {
+      if (
+        (path === "/" ||
+          path === "/terms" ||
+          path === "/privacy" ||
+          path === "/site.css") &&
+        (method === "GET" || method === "HEAD")
+      )
+        return next();
       if (
         method === "GET" &&
         !apiOnly &&
@@ -517,7 +529,21 @@ export function createApp(
     health: operatorHealth(),
   });
 
-  app.get("/", (c) => {
+  app.on(["GET", "HEAD"], "/", (c) => {
+    const header = c.req.header("Authorization") ?? "";
+    const authenticated =
+      sessions.hasSession(c) ||
+      (header.startsWith("Bearer ") && equal(config.apiToken, header.slice(7)));
+    if (!authenticated) {
+      const html = String(publicHome).replace(
+        "<!-- cued:sign-in -->",
+        '<a href="/signin">Sign in</a>',
+      );
+      const headers = { "Content-Type": "text/html; charset=utf-8" };
+      return c.req.method === "HEAD"
+        ? c.body(null, 200, headers)
+        : c.body(html, 200, headers);
+    }
     const state = queueState(new URL(c.req.url).searchParams);
     const model = queueModel(listClips(db), state);
     return c.html(
@@ -535,6 +561,28 @@ export function createApp(
       />,
     );
   });
+  const publicAsset =
+    (content: string, contentType: string) => (c: Context) => {
+      const headers = { "Content-Type": contentType };
+      return c.req.method === "HEAD"
+        ? c.body(null, 200, headers)
+        : c.body(content, 200, headers);
+    };
+  app.on(
+    ["GET", "HEAD"],
+    "/terms",
+    publicAsset(String(publicTerms), "text/html; charset=utf-8"),
+  );
+  app.on(
+    ["GET", "HEAD"],
+    "/privacy",
+    publicAsset(String(publicPrivacy), "text/html; charset=utf-8"),
+  );
+  app.on(
+    ["GET", "HEAD"],
+    "/site.css",
+    publicAsset(String(publicSiteCss), "text/css; charset=utf-8"),
+  );
   app.get("/clips/:id", async (c) =>
     c.html(
       <ClipPage

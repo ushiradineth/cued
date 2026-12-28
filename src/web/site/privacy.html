@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Privacy Policy | Cued</title>
+    <link rel="stylesheet" href="./site.css" />
+  </head>
+  <body>
+    <main>
+      <nav aria-label="Project information">
+        <a href="./">Cued</a>
+        <a href="terms">Terms</a>
+      </nav>
+      <h1>Privacy Policy</h1>
+      <p class="date">
+        Effective <time datetime="2026-12-29">December 29, 2026</time>
+      </p>
+      <p>
+        Cued is self-hosted. These pages may be served by GitHub Pages or from
+        the root of a Cued instance’s domain. The instance operator controls
+        the application and its stored data.
+      </p>
+
+      <h2>What an instance processes</h2>
+      <ul>
+        <li>
+          <strong>Clips and drafts.</strong> Uploaded video files and filenames,
+          file checksums, video dimensions and duration, thumbnails, exports,
+          captions, posting options, schedule, and delivery history.
+        </li>
+        <li>
+          <strong>Connected accounts.</strong> Platform account identifiers,
+          names returned by the platform, granted permissions, access
+          credentials, and expiry information. You sign in at the platform, not
+          in Cued. Cued does not receive your platform password.
+        </li>
+        <li>
+          <strong>TikTok.</strong> Cued reads the account ID and display name,
+          plus the nickname, username, available privacy settings and posting
+          limits, and post status. It uses this information to show the account
+          and available choices and to track requested posts. Cued does not
+          read TikTok messages, contacts, or viewing history.
+        </li>
+      </ul>
+
+      <h2>How information is used and shared</h2>
+      <p>
+        The render worker receives the original clip and returns an export. Cued
+        uses account credentials to connect the selected account, send
+        requested posts, and check their status. It encrypts platform
+        credentials before storing them in the instance database.
+      </p>
+      <p>
+        When you publish, the destination platform receives the approved
+        export, caption, and posting settings. For platforms that fetch a video
+        from Cued, the app gives the platform a signed link to that export.
+        Anyone with that link can access that export until the link expires.
+        The link does not grant access to your original file or other clips.
+        The destination platform handles the post under its own privacy policy
+        and the visibility you select, subject to its rules.
+      </p>
+      <p>
+        If the operator configures notifications, the notification service may
+        receive delivery status and internal clip identifiers. Cued does not
+        use connected account data or clips for advertising and does not sell
+        them. Cued has no analytics.
+      </p>
+
+      <h2>Retention and deletion</h2>
+      <p>
+        By default, originals become eligible for deletion after seven days
+        and final exports after 30 days once the clip’s posting work is
+        resolved. The operator can change those periods. Unresolved clips and
+        draft, account, or delivery records may be retained longer. The
+        operator may also keep database backups.
+      </p>
+      <p>
+        To withdraw TikTok access, remove Cued in TikTok’s app settings under
+        connected apps or app permissions. You can revoke other platform access
+        in that platform’s settings. To request deletion of clips, captions, or
+        account records stored by an instance, contact its operator. Revoking
+        access does not delete data already stored by the instance. Remove
+        public posts through the platform that holds them.
+      </p>
+
+      <h2>This public website</h2>
+      <p>
+        These pages do not accept uploads and do not run analytics. GitHub Pages
+        may process information about visits under the
+        <a
+          href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement"
+          >GitHub Privacy Statement</a
+        >. When these pages are served by a Cued instance, that instance also
+        provides a sign-in. Signing in sets one essential session cookie that
+        lasts up to 12 hours.
+      </p>
+
+      <h2>Contact</h2>
+      <p>
+        Contact your instance operator about access or deletion. For questions
+        about this policy, use the email link on the
+        <a href="https://ushira.com/">maintainer’s website</a>. Do not include
+        account credentials or private clips in a public issue.
+      </p>
+    </main>
+  </body>
+</html>

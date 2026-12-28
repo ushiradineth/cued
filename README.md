@@ -82,6 +82,7 @@ Before switching from another publisher, check one scheduled post per platform w
 
 ## Development
 
+- Run `just sync-site` after changing `docs/` pages or stylesheet so the server's embedded copies stay current.
 - `just fmt` formats TypeScript, JavaScript, and CSS. `just check` type-checks and runs the Bun tests, including the CLI-to-worker path with FFmpeg.
 - To exercise the native build after `just release`, run `CUED_TEST_BINARY="$PWD/dist/cued-darwin-arm64/cued" bun test test/workflow.test.ts` on macOS ARM64. On Linux ARM64, use the `cued-linux-arm64` directory instead.
 - `bun run migrations` generates a new Drizzle migration after changing the schema. The server applies pending migrations at startup.
