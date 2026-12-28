@@ -29,6 +29,10 @@ const token = z.object({
   scope: scopesField.optional(),
 });
 const tiktokToken = token.extend({ open_id: id.optional() });
+const tiktokRefreshError = z.object({
+  error: z.union([z.string(), z.object({ code: z.string() })]),
+});
+const tiktokRefreshResponse = z.union([tiktokToken, tiktokRefreshError]);
 const tiktokUser = z.object({
   data: z
     .object({
@@ -319,19 +323,22 @@ export async function refresh(
     form({ ...common, client_key: client.clientId }),
     "TikTok token refresh",
   );
-  const value: unknown = await response.json().catch(() => undefined);
   if ([408, 429].includes(response.status) || response.status >= 500)
     requireOk(response, "TikTok token refresh");
-  const refusal = z
-    .object({
-      error: z.union([z.string(), z.object({ code: z.string() })]),
-    })
-    .safeParse(value);
+  const result = await read(
+    response,
+    tiktokRefreshResponse,
+    "TikTok token refresh",
+  ).catch((error: unknown) => {
+    requireOk(response, "TikTok token refresh");
+    throw error;
+  });
+  const refusal = "error" in result ? result : undefined;
   if (
-    refusal.success &&
-    (refusal.data.error === "invalid_grant" ||
-      (typeof refusal.data.error !== "string" &&
-        refusal.data.error.code === "invalid_grant"))
+    refusal &&
+    (refusal.error === "invalid_grant" ||
+      (typeof refusal.error !== "string" &&
+        refusal.error.code === "invalid_grant"))
   )
     throw new PlatformError(
       "TikTok refresh was refused.",
@@ -340,13 +347,11 @@ export async function refresh(
       "tiktok_reconnect",
     );
   requireOk(response, "TikTok token refresh");
-  const parsed = tiktokToken.safeParse(value);
-  if (!parsed.success)
+  if ("error" in result)
     throw new PlatformError(
       "TikTok token refresh: unexpected response.",
       "retry",
     );
-  const result = parsed.data;
   if (result.open_id && result.open_id !== account.id)
     throw new PlatformError("TikTok refresh returned a different account.");
   return accountFromToken(result, account);
