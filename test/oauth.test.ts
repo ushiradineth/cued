@@ -85,9 +85,27 @@ test("TikTok exchange connects without a name when profile lookup fails", async 
   }
 });
 
+test("TikTok exchange connects without a name when the name is empty or absent", async () => {
+  for (const user of [
+    { open_id: "fixture-open-id", display_name: "" },
+    { open_id: "fixture-open-id", display_name: null },
+    { open_id: "fixture-open-id" },
+  ]) {
+    const { request } = tiktokReplies({ data: { user }, error: { code: "ok" } });
+    const account = await exchange(
+      tiktokClient,
+      "https://clips.example/callback",
+      "fixture-code",
+      request,
+    );
+    expect(account).toMatchObject({ id: "fixture-open-id" });
+    expect(account.name).toBeUndefined();
+  }
+});
+
 test("TikTok exchange rejects a profile for a different account without exposing tokens", async () => {
   const { request } = tiktokReplies({
-    data: { user: { open_id: "different-open-id", display_name: "Other" } },
+    data: { user: { open_id: "different-open-id", display_name: "" } },
     error: { code: "ok" },
   });
   await expect(

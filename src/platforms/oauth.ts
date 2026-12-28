@@ -32,7 +32,10 @@ const tiktokToken = token.extend({ open_id: id.optional() });
 const tiktokUser = z.object({
   data: z
     .object({
-      user: z.object({ open_id: id, display_name: string.optional() }),
+      user: z.object({
+        open_id: id,
+        display_name: z.string().nullable().optional(),
+      }),
     })
     .optional(),
   error: z.object({ code: z.string() }).optional(),
@@ -204,7 +207,7 @@ export async function exchange(
         );
         if (profile.error?.code === "ok" && profile.data?.user) {
           profileOpenId = profile.data.user.open_id;
-          name = profile.data.user.display_name;
+          name = profile.data.user.display_name || undefined;
         }
       } catch {
         // A profile lookup is optional; token exchange still connects the account.
