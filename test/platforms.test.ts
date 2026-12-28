@@ -363,6 +363,13 @@ test("YouTube and TikTok keep or rotate their refresh tokens", async () => {
         scope: "user.info.basic,video.publish",
       });
     },
+    () =>
+      json({
+        data: {
+          user: { open_id: "creator", display_name: "Creator" },
+        },
+        error: { code: "ok" },
+      }),
     () => json({ ...response, open_id: "creator", refresh_token: "new" }),
   );
   const youtubeClient = { platform: "youtube" as const, ...credentials };

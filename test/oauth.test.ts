@@ -8,8 +8,145 @@ import { openDb } from "../src/db/client";
 import { accounts, oauthStates } from "../src/db/schema";
 import { AccountVault } from "../src/jobs/accounts";
 import { MediaStore } from "../src/media/store";
+import { exchange, refresh } from "../src/platforms/oauth";
 import type { InstagramAccount, Platform } from "../src/platforms/types";
 import { createApp } from "../src/web/app";
+
+const tiktokClient = {
+  platform: "tiktok" as const,
+  clientId: "fixture-client",
+  clientSecret: "fixture-secret",
+};
+
+function tiktokReplies(profile: Response | object) {
+  const requests: { url: URL; init: RequestInit }[] = [];
+  const request: typeof fetch = Object.assign(
+    async (input: string | URL | Request, init: RequestInit = {}) => {
+      const url = new URL(new Request(input, init).url);
+      requests.push({ url, init });
+      if (url.pathname.endsWith("/oauth/token/"))
+        return Response.json({
+          access_token: "fixture-access-token",
+          refresh_token: "fixture-refresh-token",
+          expires_in: 3600,
+          open_id: "fixture-open-id",
+        });
+      if (url.pathname.endsWith("/user/info/"))
+        return profile instanceof Response ? profile : Response.json(profile);
+      throw new Error("Unscripted provider call");
+    },
+    { preconnect: () => {} },
+  );
+  return { request, requests };
+}
+
+test("TikTok exchange stores the verified display name", async () => {
+  const { request, requests } = tiktokReplies({
+    data: {
+      user: { open_id: "fixture-open-id", display_name: "Fixture Name" },
+    },
+    error: { code: "ok" },
+  });
+  const account = await exchange(
+    tiktokClient,
+    "https://clips.example/callback",
+    "fixture-code",
+    request,
+  );
+  expect(account).toMatchObject({
+    id: "fixture-open-id",
+    name: "Fixture Name",
+  });
+  expect(requests[1]?.url.href).toBe(
+    "https://open.tiktokapis.com/v2/user/info/?fields=open_id%2Cdisplay_name",
+  );
+  expect(new Headers(requests[1]?.init.headers).get("Authorization")).toBe(
+    "Bearer fixture-access-token",
+  );
+});
+
+test("TikTok exchange connects without a name when profile lookup fails", async () => {
+  for (const profile of [
+    new Response("unavailable", { status: 503 }),
+    {
+      data: { user: { open_id: "fixture-open-id", display_name: "Ignored" } },
+      error: { code: "scope_not_granted" },
+    },
+  ]) {
+    const { request } = tiktokReplies(profile);
+    const account = await exchange(
+      tiktokClient,
+      "https://clips.example/callback",
+      "fixture-code",
+      request,
+    );
+    expect(account).toMatchObject({ id: "fixture-open-id" });
+    expect(account.name).toBeUndefined();
+  }
+});
+
+test("TikTok exchange connects without a name when the name is empty or absent", async () => {
+  for (const user of [
+    { open_id: "fixture-open-id", display_name: "" },
+    { open_id: "fixture-open-id", display_name: null },
+    { open_id: "fixture-open-id" },
+  ]) {
+    const { request } = tiktokReplies({
+      data: { user },
+      error: { code: "ok" },
+    });
+    const account = await exchange(
+      tiktokClient,
+      "https://clips.example/callback",
+      "fixture-code",
+      request,
+    );
+    expect(account).toMatchObject({ id: "fixture-open-id" });
+    expect(account.name).toBeUndefined();
+  }
+});
+
+test("TikTok exchange rejects a profile for a different account without exposing tokens", async () => {
+  for (const display_name of ["", 42]) {
+    const { request } = tiktokReplies({
+      data: { user: { open_id: "different-open-id", display_name } },
+      error: { code: "ok" },
+    });
+    await expect(
+      exchange(
+        tiktokClient,
+        "https://clips.example/callback",
+        "fixture-code",
+        request,
+      ),
+    ).rejects.toThrow("TikTok account lookup returned a different account.");
+  }
+});
+
+test("TikTok refresh keeps the stored account name", async () => {
+  const request: typeof fetch = Object.assign(
+    async () =>
+      Response.json({
+        access_token: "refreshed-access-token",
+        expires_in: 3600,
+        open_id: "fixture-open-id",
+      }),
+    { preconnect: () => {} },
+  );
+  const account = await refresh(
+    tiktokClient,
+    {
+      id: "fixture-open-id",
+      name: "Stored Name",
+      accessToken: "old-token",
+      refreshToken: "fixture-refresh-token",
+      expiresAt: Date.now() - 1,
+      scopes: ["user.info.basic"],
+    },
+    request,
+  );
+  expect(account.name).toBe("Stored Name");
+});
 
 const env = {
   CUED_API_TOKEN: "a".repeat(32),

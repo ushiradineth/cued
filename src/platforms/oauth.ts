@@ -29,6 +29,17 @@ const token = z.object({
   scope: scopesField.optional(),
 });
 const tiktokToken = token.extend({ open_id: id.optional() });
+const tiktokUser = z.object({
+  data: z
+    .object({
+      user: z.object({
+        open_id: id,
+        display_name: z.string().optional().catch(undefined),
+      }),
+    })
+    .optional(),
+  error: z.object({ code: z.string() }).optional(),
+});
 const instagramGrant = token.pick({ access_token: true, scope: true }).extend({
   expires_in: lifetime.or(z.literal(0)).optional(),
 });
@@ -182,8 +193,33 @@ export async function exchange(
       );
       if (!result.open_id)
         throw new PlatformError("TikTok did not return an account ID.");
+      let name: string | undefined;
+      let profileOpenId: string | undefined;
+      try {
+        const profile = await call(
+          request,
+          withQuery("https://open.tiktokapis.com/v2/user/info/", {
+            fields: "open_id,display_name",
+          }),
+          { headers: bearer(result.access_token) },
+          tiktokUser,
+          "TikTok account lookup",
+        );
+        if (profile.error?.code === "ok" && profile.data?.user) {
+          profileOpenId = profile.data.user.open_id;
+          name = profile.data.user.display_name || undefined;
+        }
+      } catch {
+        // A profile lookup is optional; token exchange still connects the account.
+      }
+      if (profileOpenId !== undefined && profileOpenId !== result.open_id) {
+        throw new PlatformError(
+          "TikTok account lookup returned a different account.",
+        );
+      }
       return accountFromToken(result, {
         id: result.open_id,
+        ...(name === undefined ? {} : { name }),
         scopes: tiktokScopes,
       });
     }
