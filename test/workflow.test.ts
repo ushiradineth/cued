@@ -58,7 +58,7 @@ test("real CLI, HTTP and ffmpeg: ingest, review, re-render and dispatch pinned e
   let renderer: ReturnType<typeof Bun.spawn> | undefined;
   try {
     for (const [url, status] of [
-      ["/", 303],
+      ["/", 200],
       ["/healthz", 200],
     ] as const)
       expect(

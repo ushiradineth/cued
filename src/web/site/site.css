@@ -1,0 +1,63 @@
+:root {
+  color-scheme: light dark;
+  font: 1rem/1.65 system-ui, sans-serif;
+  color: CanvasText;
+  background: Canvas;
+}
+
+body {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: clamp(1.25rem, 5vw, 4rem) 1rem;
+}
+
+main {
+  min-width: 0;
+}
+
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+  border-block-end: 1px solid color-mix(in srgb, CanvasText 20%, transparent);
+  padding-block-end: 0.8rem;
+}
+
+a {
+  color: LinkText;
+  text-underline-offset: 0.16em;
+}
+
+h1,
+h2 {
+  line-height: 1.2;
+}
+
+h1 {
+  margin: 1.75rem 0 0.4rem;
+  font-size: clamp(2rem, 7vw, 3rem);
+  letter-spacing: -0.035em;
+}
+
+h2 {
+  margin: 2rem 0 0.5rem;
+  font-size: 1.2rem;
+}
+
+p,
+li {
+  max-width: 68ch;
+}
+
+li + li {
+  margin-block-start: 0.5rem;
+}
+
+.lead {
+  font-size: 1.15rem;
+  line-height: 1.55;
+}
+
+.date {
+  color: GrayText;
+}

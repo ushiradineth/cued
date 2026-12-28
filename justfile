@@ -7,6 +7,12 @@ default:
 fmt:
     "{{bun}}" x --bun prettier --write {{source_files}}
 
+sync-site:
+    cp docs/index.html src/web/site/index.html
+    cp docs/terms.html src/web/site/terms.html
+    cp docs/privacy.html src/web/site/privacy.html
+    cp docs/site.css src/web/site/site.css
+
 fmt-check:
     "{{bun}}" x --bun prettier --check {{source_files}}
 
