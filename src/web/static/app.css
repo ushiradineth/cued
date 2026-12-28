@@ -1384,3 +1384,12 @@ dialog::backdrop {
     color: ButtonFace;
   }
 }
+
+[data-commercial-content]:not(:has([name="discloseCommercial"]:checked))
+  [data-commercial-choices] {
+  display: none;
+}
+#publish-confirmation video {
+  width: 100%;
+  max-height: 50vh;
+}

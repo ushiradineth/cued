@@ -49,7 +49,7 @@ In Development mode, test with a Meta app role. To connect accounts outside the 
 ## Prepare and schedule a post
 
 1. Review and approve the export. Enter a **Caption** and optional **Hashtags** on the clip or reuse them from **Templates**. YouTube uses the caption as the title and hashtags as the description. TikTok and Instagram put the hashtags below the caption. Keep platform-specific text and settings under each platform. Use **Duplicate template** to copy a saved template without changing it.
-2. Choose when to post. A template can confirm TikTok music usage for Calendar auto-fill. Only reuse a template with that box checked when the clip’s music is covered. Scheduling or publishing a single TikTok post still asks for confirmation. Queued and published posts keep their saved text, settings, and export.
+2. Choose when to post. TikTok templates copy text only. Choose visibility, interactions and commercial disclosure on each clip. Save music confirmation on the clip for Calendar auto-fill. Scheduling or publishing a single TikTok post asks for confirmation with an export preview and the current creator account. TikTok may take a few minutes to process the video and show it on the profile. Queued and published posts keep their saved text, settings, and export.
 
 The server starts uploading at the slot in `CUED_TIME_ZONE`; platform processing determines when the post becomes visible. By default, an unstarted slot missed by more than 15 minutes waits for a retry. Changing a treatment does not replace an export already scheduled. For unknown publish outcomes, verify the platform first and record the post URL in Clip. Automatic retries do not send a second final publish request when the first may have landed.
 

@@ -70,6 +70,7 @@ async function fixture() {
     db,
     config,
     vault,
+    media,
     app,
     get,
     post,
@@ -329,6 +330,213 @@ test("Unknown dashboard routes provide navigation without exposing any page befo
     );
     expect(await unauthenticated.text()).not.toContain("Back to Queue");
   } finally {
+    await f.close();
+  }
+});
+
+test("TikTok posting screens use fresh creator data and reject blocked preview and confirmed requests", async () => {
+  const f = await fixture();
+  const originalFetch = globalThis.fetch;
+  let response: () => Response = () =>
+    Response.json({
+      error: { code: "ok" },
+      data: {
+        creator_nickname: "Current nickname",
+        creator_username: "current_handle",
+        privacy_level_options: ["SELF_ONLY", "PUBLIC_TO_EVERYONE"],
+        max_video_post_duration_sec: 30,
+        comment_disabled: false,
+        duet_disabled: true,
+        stitch_disabled: false,
+      },
+    });
+  const calls: string[] = [];
+  globalThis.fetch = Object.assign(
+    async (input: string | URL | Request) => {
+      const url = input instanceof Request ? input.url : String(input);
+      calls.push(url);
+      expect(url).toBe(
+        "https://open.tiktokapis.com/v2/post/publish/creator_info/query/",
+      );
+      return response();
+    },
+    { preconnect: () => {} },
+  );
+  try {
+    const id = f.clip("fixture.mp4");
+    await Bun.write(f.media.exportPath(id, 1), "exact-export-fixture");
+    const mediaResponse = await f.get(`/clips/${id}/media/export?version=1`);
+    expect(mediaResponse.status).toBe(200);
+    expect(await mediaResponse.text()).toBe("exact-export-fixture");
+    expect((await f.get(`/clips/${id}/media/export?version=2`)).status).toBe(
+      409,
+    );
+    f.vault.store("tiktok", {
+      id: "fixture-tiktok",
+      name: "Stale name",
+      accessToken: "fixture-secret-token",
+      scopes: ["video.publish"],
+      expiresAt: Date.now() + 3600_000,
+    });
+    const path = `/ui/clips/${id}/posts/tiktok`;
+    const setOptions = (options: object) =>
+      f.db
+        .update(posts)
+        .set({ options: JSON.stringify(options), caption: "Exact caption" })
+        .where(and(eq(posts.clipId, id), eq(posts.platform, "tiktok")))
+        .run();
+    const base = {
+      privacy: "PUBLIC_TO_EVERYONE",
+      consent: true,
+      comments: true,
+      duet: true,
+      discloseCommercial: true,
+      brandContent: true,
+    };
+    setOptions(base);
+    const page = await (await f.get(`/clips/${id}`)).text();
+    expect(page).toContain("Posting to Current nickname (@current_handle)");
+    expect(page).toContain('value="SELF_ONLY" disabled=""');
+    for (const action of ["publish_preview", "schedule_preview"]) {
+      const preview = await f.post(path, { action, when: "2099-01-01T12:00" });
+      expect(preview.status).toBe(200);
+      const html = await preview.text();
+      const confirmation = html.slice(
+        html.indexOf('<dialog id="publish-confirmation"'),
+      );
+      expect(confirmation).toContain(
+        "Posting to Current nickname (@current_handle)",
+      );
+      expect(confirmation).toContain(
+        `<video controls="" preload="metadata" src="/clips/${id}/media/export?version=1"`,
+      );
+      expect(confirmation).toContain("Exact caption");
+      expect(confirmation).toContain("Allowed interactions: Comments");
+      expect(confirmation).toContain("Paid partnership");
+      expect(confirmation).toContain("Branded Content Policy");
+      expect(confirmation).toContain("Music Usage Confirmation");
+      expect(confirmation).toContain("a few minutes");
+    }
+    const good = response;
+    const reasons: (() => Response)[] = [
+      ...[
+        "spam_risk_too_many_posts",
+        "spam_risk_user_banned_from_posting",
+        "reached_active_user_cap",
+      ].flatMap((code) =>
+        [200, 403].map(
+          (status) => () =>
+            Response.json(
+              { error: { code, message: "fixture-secret-token" } },
+              { status },
+            ),
+        ),
+      ),
+      () =>
+        Response.json({ error: { code: "internal_error" } }, { status: 500 }),
+      () => Response.json({ error: { code: "ok" }, data: {} }),
+      () => {
+        throw new Error("fixture-secret-token");
+      },
+      () =>
+        Response.json({
+          error: { code: "ok" },
+          data: {
+            creator_nickname: "Creator",
+            privacy_level_options: ["SELF_ONLY"],
+            max_video_post_duration_sec: 30,
+            comment_disabled: false,
+            duet_disabled: false,
+            stitch_disabled: false,
+          },
+        }),
+      () =>
+        Response.json({
+          error: { code: "ok" },
+          data: {
+            creator_nickname: "Creator",
+            privacy_level_options: ["PUBLIC_TO_EVERYONE"],
+            max_video_post_duration_sec: 5,
+            comment_disabled: false,
+            duet_disabled: false,
+            stitch_disabled: false,
+          },
+        }),
+    ];
+    for (const reason of reasons) {
+      response = reason;
+      for (const action of [
+        "publish_preview",
+        "schedule_preview",
+        "publish",
+        "schedule",
+      ]) {
+        const result = await f.post(path, {
+          action,
+          when: "2099-01-01T12:00",
+          reviewDraft: "0",
+          reviewRender: "1",
+        });
+        expect(result.status).toBe(409);
+        const html = await result.text();
+        expect(html).not.toContain("fixture-secret-token");
+        expect(html).not.toContain('<dialog id="publish-confirmation"');
+      }
+      const html = await (await f.get(`/clips/${id}`)).text();
+      expect(html).toMatch(/value="publish_preview"[^>]*disabled=""/);
+      const youtube = html.match(
+        /<section id="youtube"[\s\S]*?<\/section>/,
+      )?.[0];
+      expect(youtube).not.toMatch(/value="publish_preview"[^>]*disabled=""/);
+    }
+    response = good;
+    for (const invalid of [
+      { discloseCommercial: true },
+      { discloseCommercial: true, brandContent: true, privacy: "SELF_ONLY" },
+      { discloseCommercial: false, brandContent: true },
+    ]) {
+      setOptions({ ...base, brandContent: false, ...invalid });
+      const api = await f.app.request("/api/action", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${f.config.apiToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          action: "publish",
+          ids: [id],
+          platforms: ["tiktok"],
+        }),
+      });
+      expect(api.status).toBe(400);
+      for (const action of [
+        "publish_preview",
+        "schedule_preview",
+        "publish",
+        "schedule",
+      ])
+        expect(
+          (await f.post(path, { action, when: "2099-01-01T12:00" })).status,
+        ).toBe(409);
+    }
+    await f.post("/ui/system", { action: "links_on" });
+    setOptions({ privacy: "SELF_ONLY", consent: true });
+    const preview = await f.post(path, { action: "publish_preview" });
+    expect(preview.status).toBe(200);
+    const html = await preview.text();
+    const version = html.match(/name="reviewDraft" value="(\d+)"/)![1];
+    const final = await f.post(path, {
+      action: "publish",
+      reviewDraft: version,
+      reviewRender: "1",
+    });
+    expect(final.status).toBe(303);
+    expect(await (await f.get(`/clips/${id}`)).text()).toContain(
+      "a few minutes",
+    );
+    expect(calls.length).toBeGreaterThan(20);
+  } finally {
+    globalThis.fetch = originalFetch;
     await f.close();
   }
 });

@@ -227,6 +227,41 @@ test("real CLI, HTTP and ffmpeg: ingest, review, re-render and dispatch pinned e
       title: "Layout test",
       options: { privacy: "public", madeForKids: false },
     });
+    const disclosed = run("ctl", [
+      "caption",
+      id,
+      "--platform",
+      "tiktok",
+      "--caption",
+      "Layout test",
+      "--privacy",
+      "PUBLIC_TO_EVERYONE",
+      "--disclose-commercial",
+      "--brand-organic",
+      "--brand-content",
+    ]);
+    expect(await disclosed.exited).toBe(0);
+    expect(JSON.parse(getPost(db, id, "tiktok").options)).toMatchObject({
+      discloseCommercial: true,
+      brandOrganic: true,
+      brandContent: true,
+      consent: false,
+    });
+    const undisclosed = run("ctl", [
+      "caption",
+      id,
+      "--platform",
+      "tiktok",
+      "--no-disclose-commercial",
+      "--no-brand-organic",
+      "--no-brand-content",
+    ]);
+    expect(await undisclosed.exited).toBe(0);
+    expect(JSON.parse(getPost(db, id, "tiktok").options)).toMatchObject({
+      discloseCommercial: false,
+      brandOrganic: false,
+      brandContent: false,
+    });
     await action({
       action: "caption",
       id,

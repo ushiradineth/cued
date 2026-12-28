@@ -21,7 +21,8 @@ const help = `Usage: cued ctl <command>
   approve|reject <clip-id...>
   caption <clip-id> --platform PLATFORM [--title TEXT] [--caption TEXT|--file PATH]
       [--privacy VALUE] [--made-for-kids] [--comments] [--duet] [--stitch]
-      [--share-to-feed] [--consent]; use --no-<flag> to set false.
+      [--share-to-feed] [--consent]
+      [--disclose-commercial] [--brand-organic] [--brand-content]; use --no-<flag> to set false.
       With TikTok --consent, include the caption or fallback title being confirmed.
   schedule <clip-id...> --when YYYY-MM-DDTHH:mm [--platform PLATFORM...]
   schedule --auto --from YYYY-MM-DD --cadence daily@HH:mm [--platform PLATFORM...]
@@ -413,6 +414,9 @@ async function run(args: string[]) {
         stitch: bool,
         "share-to-feed": bool,
         consent: bool,
+        "disclose-commercial": bool,
+        "brand-organic": bool,
+        "brand-content": bool,
       });
       const id = one(positionals);
       const target = asPlatform(values.platform);
@@ -430,6 +434,9 @@ async function run(args: string[]) {
         stitch: values.stitch,
         shareToFeed: values["share-to-feed"],
         consent: values.consent,
+        discloseCommercial: values["disclose-commercial"],
+        brandOrganic: values["brand-organic"],
+        brandContent: values["brand-content"],
       };
       const hasOptions = Object.values(options).some(
         (value) => value !== undefined,

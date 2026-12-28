@@ -185,6 +185,8 @@ test("TikTok enforces current creator limits and only reports Direct Post comple
         post_info: {
           title: "Caption",
           privacy_level: "SELF_ONLY",
+          brand_organic_toggle: false,
+          brand_content_toggle: false,
           disable_comment: true,
           disable_duet: false,
           disable_stitch: true,
@@ -497,4 +499,107 @@ test("Unified Login rejects a reported grant without Instagram publishing permis
     exchange(instagramClient, instagramCallback, "code", fetchMock),
   ).rejects.toThrow("content publishing permissions");
   expect(calls).toHaveLength(1);
+});
+
+test("TikTok sends exact disclosure booleans and refuses invalid disclosure before init", async () => {
+  for (const [brandOrganic, brandContent] of [
+    [true, false],
+    [false, true],
+    [true, true],
+  ]) {
+    const { d } = delivery({
+      consent: true,
+      privacy: "PUBLIC_TO_EVERYONE",
+      discloseCommercial: true,
+      brandOrganic,
+      brandContent,
+    });
+    const f = fixture(
+      () =>
+        ok({
+          creator_nickname: "Creator",
+          creator_username: "creator",
+          privacy_level_options: ["PUBLIC_TO_EVERYONE"],
+          max_video_post_duration_sec: 30,
+          comment_disabled: false,
+          duet_disabled: false,
+          stitch_disabled: false,
+        }),
+      async (r) => {
+        expect(await r.json()).toEqual({
+          post_info: {
+            title: "Caption",
+            privacy_level: "PUBLIC_TO_EVERYONE",
+            disable_comment: true,
+            disable_duet: true,
+            disable_stitch: true,
+            brand_organic_toggle: brandOrganic,
+            brand_content_toggle: brandContent,
+          },
+          source_info: { source: "PULL_FROM_URL", video_url: signed },
+        });
+        return ok({ publish_id: "fixture" });
+      },
+    );
+    expect(await createAdapters(f.fetchMock).tiktok.send(d)).toMatchObject({
+      state: "processing",
+    });
+    f.done();
+  }
+  for (const options of [
+    { discloseCommercial: true },
+    { discloseCommercial: true, brandContent: true, privacy: "SELF_ONLY" },
+    { brandOrganic: true },
+    { brandContent: true },
+  ]) {
+    const f = fixture();
+    const { d } = delivery({
+      consent: true,
+      privacy: "PUBLIC_TO_EVERYONE",
+      ...options,
+    });
+    expect(await createAdapters(f.fetchMock).tiktok.send(d)).toMatchObject({
+      state: "manual",
+    });
+    expect(f.calls).toHaveLength(0);
+  }
+});
+
+test("TikTok parses optional username and rejects HTTP 200 creator errors safely", async () => {
+  const f = fixture(() =>
+    ok({
+      creator_nickname: "Display",
+      creator_username: "handle",
+      privacy_level_options: ["SELF_ONLY"],
+      max_video_post_duration_sec: 30,
+      comment_disabled: false,
+      duet_disabled: true,
+      stitch_disabled: false,
+    }),
+  );
+  expect(await creatorInfo(account.accessToken, f.fetchMock)).toMatchObject({
+    nickname: "Display",
+    username: "handle",
+  });
+  f.done();
+  for (const code of [
+    "spam_risk_too_many_posts",
+    "spam_risk_user_banned_from_posting",
+    "reached_active_user_cap",
+  ]) {
+    for (const status of [200, 403]) {
+      const f = fixture(() =>
+        Response.json(
+          { error: { code, message: account.accessToken } },
+          { status },
+        ),
+      );
+      await expect(
+        creatorInfo(account.accessToken, f.fetchMock),
+      ).rejects.toMatchObject({
+        message: "TikTok creator info: TikTok rejected the request.",
+      });
+      f.done();
+    }
+  }
 });
