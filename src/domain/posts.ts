@@ -24,15 +24,27 @@ import {
   optionsSchema,
   sharedCopyOf,
   sharedPostCopy,
-  tiktokVisibility,
+  tiktokDisclosureIssue,
   type TemplateDrafts,
   youtubeVisibility,
 } from "./post-settings";
 import { localDate, localDateTime, localToMillis, plusDays } from "./time";
 
-export function tiktokConsentProof(text: string) {
+export function tiktokConsentProof(text: string, options?: Options) {
   return createHash("sha256")
     .update(text.replace(/\r\n?/g, "\n"))
+    .update(
+      options?.discloseCommercial ||
+        options?.brandOrganic ||
+        options?.brandContent
+        ? "\0" +
+            JSON.stringify([
+              !!options.discloseCommercial,
+              !!options.brandOrganic,
+              !!options.brandContent,
+            ])
+        : "",
+    )
     .digest("hex");
 }
 export type Post = typeof posts.$inferSelect;
@@ -213,17 +225,6 @@ export function templateFromClip(
             clip.sharedHashtags !== null && !post.caption && post.title
               ? post.title
               : caption,
-          consent: options.consent === true,
-          preferences:
-            options.privacy || !post.tiktokPreferences
-              ? {
-                  privacy:
-                    tiktokVisibility.safeParse(options.privacy).data ?? "",
-                  comments: !!options.comments,
-                  duet: !!options.duet,
-                  stitch: !!options.stitch,
-                }
-              : post.tiktokPreferences,
         };
         break;
     }
@@ -329,7 +330,9 @@ function eligible(
       if ([...post.caption].length > 2200)
         throw new Problem("Instagram allows a 2,200-character caption.");
       return;
-    case "tiktok":
+    case "tiktok": {
+      const issue = tiktokDisclosureIssue(options);
+      if (issue) throw new Problem(issue);
       if (!privacy || !consent)
         throw new Problem(
           "Choose TikTok visibility and explicitly consent to the upload.",
@@ -338,6 +341,7 @@ function eligible(
         throw new Problem(
           "TikTok allows 2,200 UTF-16 units in a video caption.",
         );
+    }
   }
 }
 
@@ -416,12 +420,16 @@ export class Posts {
           // Forms confirm the text last shown; CLI/API clients can provide the exact text inline.
           const reviewed =
             consentProof !== undefined
-              ? consentProof === tiktokConsentProof(text)
+              ? consentProof === tiktokConsentProof(text, next)
               : (!followsCaption && !!caption) ||
                 (!selectedCaption && !followsTitle && title !== undefined);
+          const previous = optionsFor(row);
+          const disclosureChanged = (
+            ["discloseCommercial", "brandOrganic", "brandContent"] as const
+          ).some((key) => !!next[key] !== !!previous[key]);
           if (options?.consent !== undefined) {
             next.consent = options.consent && reviewed;
-          } else if (text !== (row.caption || row.title)) {
+          } else if (text !== (row.caption || row.title) || disclosureChanged) {
             next.consent = false;
           }
         }
@@ -512,20 +520,18 @@ export class Posts {
               : undefined,
             caption: draft.caption ?? shared.caption,
             captionOverride: draft.caption !== null,
-            options: JSON.stringify(
-              "options" in draft
-                ? draft.options
-                : { ...draft.preferences, consent: draft.consent === true },
-            ),
-            tiktokPreferences: "preferences" in draft ? null : undefined,
+            options: JSON.stringify("options" in draft ? draft.options : {}),
+            tiktokPreferences: post.platform === "tiktok" ? null : undefined,
             updatedAt,
           })
           .where(eq(posts.id, post.id))
           .run();
         continue;
       }
+      const resetTikTok = drafts !== undefined && post.platform === "tiktok";
       const next = followingCopy(post, copy, youtubeTitle);
       if (
+        !resetTikTok &&
         next.caption === post.caption &&
         next.title === post.title &&
         next.titleOverride === post.titleOverride &&
@@ -540,9 +546,12 @@ export class Posts {
       tx.update(posts)
         .set({
           ...next,
-          options: options?.consent
-            ? JSON.stringify({ ...options, consent: false })
-            : undefined,
+          tiktokPreferences: resetTikTok ? null : undefined,
+          options: resetTikTok
+            ? "{}"
+            : options?.consent
+              ? JSON.stringify({ ...options, consent: false })
+              : undefined,
           updatedAt,
         })
         .where(eq(posts.id, post.id))

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { tiktokDisclosureIssue } from "../domain/post-settings";
 import {
   httpsMedia,
   jsonPost,
@@ -24,6 +25,7 @@ const envelope = z.object({
 });
 const creator = z.object({
   creator_nickname: z.string(),
+  creator_username: z.string().optional(),
   privacy_level_options: z.array(z.string()),
   max_video_post_duration_sec: z.number().positive(),
   comment_disabled: z.boolean(),
@@ -106,6 +108,7 @@ export async function creatorInfo(
   request: typeof fetch = fetch,
 ): Promise<{
   nickname: string;
+  username?: string;
   privacy: string[];
   maxDuration: number;
   commentsDisabled: boolean;
@@ -122,6 +125,9 @@ export async function creatorInfo(
   );
   return {
     nickname: info.creator_nickname,
+    ...(info.creator_username !== undefined
+      ? { username: info.creator_username }
+      : {}),
     privacy: info.privacy_level_options,
     maxDuration: info.max_video_post_duration_sec,
     commentsDisabled: info.comment_disabled,
@@ -175,6 +181,8 @@ export function tiktok(request: typeof fetch): Adapter {
           state: "manual",
           note: "Explicit TikTok Direct Post consent is required.",
         };
+      const disclosureIssue = tiktokDisclosureIssue(d.options);
+      if (disclosureIssue) return { state: "manual", note: disclosureIssue };
       const info = await creatorInfo(d.account.accessToken, request);
       const privacy = d.options.privacy;
       if (!privacy || !info.privacy.includes(privacy))
@@ -201,6 +209,8 @@ export function tiktok(request: typeof fetch): Adapter {
         post_info: {
           title,
           privacy_level: privacy,
+          brand_organic_toggle: d.options.brandOrganic === true,
+          brand_content_toggle: d.options.brandContent === true,
           disable_comment: info.commentsDisabled || d.options.comments !== true,
           disable_duet: info.duetDisabled || d.options.duet !== true,
           disable_stitch: info.stitchDisabled || d.options.stitch !== true,

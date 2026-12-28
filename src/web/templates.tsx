@@ -9,7 +9,6 @@ import {
   sharedTitleText,
   templateDrafts,
   templateName,
-  tiktokVisibility,
   youtubeVisibility,
 } from "../domain/post-settings";
 import type { getPostTemplate } from "../domain/posts";
@@ -31,15 +30,6 @@ const textModes = {
 } as const;
 const modeSchema = z.enum(["shared", "custom", "keep"]);
 const titleSource = z.enum(["shared", "override"]);
-const visibilityLabels: Record<
-  (typeof tiktokVisibility.options)[number],
-  string
-> = {
-  PUBLIC_TO_EVERYONE: "Public",
-  MUTUAL_FOLLOW_FRIENDS: "Mutual followers",
-  FOLLOWER_OF_CREATOR: "Followers",
-  SELF_ONLY: "Only me",
-};
 const platforms = ["youtube", "tiktok", "instagram"] as const;
 
 export function templatePageUrl(
@@ -104,13 +94,6 @@ export function readTemplateForm(
           ? {
               ...(hashtags === undefined ? { title: title("tiktok") } : {}),
               caption: caption("tiktok"),
-              consent: form.has("tiktok.consent"),
-              preferences: {
-                privacy: text("tiktok.privacy"),
-                comments: form.has("tiktok.comments"),
-                duet: form.has("tiktok.duet"),
-                stitch: form.has("tiktok.stitch"),
-              },
             }
           : undefined,
     }),
@@ -145,10 +128,6 @@ export function TemplatesPage({
   const youtubePrivacy = youtubeVisibility
     .catch(defaultPostOptions.youtube.privacy)
     .parse(text("youtube.privacy", youtube?.options.privacy));
-  const tiktokPrivacy = z
-    .union([z.literal(""), tiktokVisibility])
-    .catch("")
-    .parse(text("tiktok.privacy", tiktok?.preferences.privacy));
   return (
     <Layout page="Templates">
       <PageHeading title="Post templates">
@@ -373,67 +352,6 @@ export function TemplatesPage({
                                 defaultPostOptions.instagram.shareToFeed,
                             )}
                           />
-                        )}
-                        {platform === "tiktok" && (
-                          <>
-                            <label class="field">
-                              Visibility{" "}
-                              <select name="tiktok.privacy">
-                                <option value="" selected={!tiktokPrivacy}>
-                                  Choose on clip
-                                </option>
-                                {tiktokVisibility.options.map((option) => (
-                                  <option
-                                    key={option}
-                                    value={option}
-                                    selected={option === tiktokPrivacy}
-                                  >
-                                    {visibilityLabels[option]}
-                                  </option>
-                                ))}
-                              </select>
-                            </label>
-                            <fieldset class="toolbar template-interactions">
-                              <legend>Allow</legend>
-                              <Toggle
-                                name="tiktok.comments"
-                                label="Comments"
-                                checked={checked(
-                                  "tiktok.comments",
-                                  tiktok?.preferences.comments,
-                                )}
-                              />
-                              <Toggle
-                                name="tiktok.duet"
-                                label="Duet"
-                                checked={checked(
-                                  "tiktok.duet",
-                                  tiktok?.preferences.duet,
-                                )}
-                              />
-                              <Toggle
-                                name="tiktok.stitch"
-                                label="Stitch"
-                                checked={checked(
-                                  "tiktok.stitch",
-                                  tiktok?.preferences.stitch,
-                                )}
-                              />
-                            </fieldset>
-                            <div class="music-confirmation">
-                              <Toggle
-                                name="tiktok.consent"
-                                label="I confirm music usage for this clip."
-                                checked={checked(
-                                  "tiktok.consent",
-                                  tiktok?.consent,
-                                )}
-                              />
-                              <p class="muted">
-                                Only reuse this on clips whose music is covered.
-                              </p>
-                            </div>
-                          </>
                         )}
                       </div>
                     </div>

@@ -329,7 +329,7 @@ test("shared title propagates only to editable followers and cancel refreshes un
   }
 });
 
-test("TikTok consent tracks effective text; full template opt-in is captured and keep preserves settings", () => {
+test("TikTok consent tracks effective text; templates clear manual choices and consent", () => {
   const { db, id, drafts } = fixture();
   try {
     const tiktok = () => getPost(db, id, "tiktok");
@@ -386,8 +386,6 @@ test("TikTok consent tracks effective text; full template opt-in is captured and
     expect(captured.drafts.tiktok).toEqual({
       title: null,
       caption: "",
-      preferences,
-      consent: true,
     });
     savePostTemplate(db, { ...captured, name: "Opt-in" });
     drafts.saveSharedDraft(id, {
@@ -396,7 +394,7 @@ test("TikTok consent tracks effective text; full template opt-in is captured and
     });
     expect(consent()).toBe(false);
     drafts.applyTemplate(id, "Opt-in");
-    expect(consent()).toBe(true);
+    expect(consent()).toBeUndefined();
 
     const pending = { ...preferences, comments: false };
     db.update(posts)
@@ -413,9 +411,9 @@ test("TikTok consent tracks effective text; full template opt-in is captured and
     expect(tiktok()).toMatchObject({
       caption: "",
       captionOverride: true,
-      tiktokPreferences: pending,
+      tiktokPreferences: null,
     });
-    expect(consent()).toBe(true);
+    expect(consent()).toBeUndefined();
     savePostTemplate(db, {
       name: "Not opted in",
       caption: "Caption",
@@ -430,7 +428,114 @@ test("TikTok consent tracks effective text; full template opt-in is captured and
       captionOverride: false,
       tiktokPreferences: null,
     });
-    expect(consent()).toBe(false);
+    expect(consent()).toBeUndefined();
+  } finally {
+    db.$client.close();
+  }
+});
+
+test("TikTok disclosure invalidates consent and domain scheduling and auto-fill reject invalid combinations", () => {
+  const { db, id, drafts } = fixture();
+  try {
+    const render = db
+      .select()
+      .from(renders)
+      .where(eq(renders.clipId, id))
+      .get()!;
+    db.update(renders)
+      .set({ status: "ready", size: 1234 })
+      .where(eq(renders.id, render.id))
+      .run();
+    db.update(clips).set({ approvedVersion: 1 }).where(eq(clips.id, id)).run();
+    drafts.caption(id, "tiktok", {
+      caption: "Reviewed",
+      options: { privacy: "PUBLIC_TO_EVERYONE", consent: true },
+    });
+    drafts.caption(id, "tiktok", {
+      caption: "Reviewed",
+      options: { discloseCommercial: true, brandOrganic: true, consent: true },
+      consentProof: tiktokConsentProof("Reviewed"),
+    });
+    expect(JSON.parse(getPost(db, id, "tiktok").options).consent).toBe(false);
+    expect(() => drafts.schedule([id], ["tiktok"])).toThrow(
+      "explicitly consent",
+    );
+    drafts.caption(id, "tiktok", {
+      caption: "Reviewed",
+      options: { consent: true },
+    });
+    expect(JSON.parse(getPost(db, id, "tiktok").options).consent).toBe(true);
+    drafts.caption(id, "tiktok", {
+      options: { brandOrganic: false, brandContent: true },
+    });
+    expect(JSON.parse(getPost(db, id, "tiktok").options).consent).toBe(false);
+    for (const options of [
+      { privacy: "PUBLIC_TO_EVERYONE", discloseCommercial: true },
+      { privacy: "SELF_ONLY", discloseCommercial: true, brandContent: true },
+      { privacy: "PUBLIC_TO_EVERYONE", brandOrganic: true },
+    ]) {
+      db.update(posts)
+        .set({ options: JSON.stringify({ ...options, consent: true }) })
+        .where(eq(posts.platform, "tiktok"))
+        .run();
+      expect(() => drafts.schedule([id], ["tiktok"])).toThrow();
+      expect(() =>
+        drafts.schedule([id], ["tiktok"], undefined, {
+          draftVersion: getPost(db, id, "tiktok").updatedAt,
+          renderVersion: 1,
+        }),
+      ).toThrow();
+      expect(() => drafts.auto("2099-01-01", "12:00", ["tiktok"])).toThrow();
+      expect(getPost(db, id, "tiktok").status).toBe("draft");
+    }
+    db.update(posts)
+      .set({ options: JSON.stringify({ privacy: "SELF_ONLY", consent: true }) })
+      .where(eq(posts.platform, "tiktok"))
+      .run();
+    expect(drafts.auto("2099-01-01", "12:00", ["tiktok"]).count).toBe(1);
+    expect(JSON.parse(getPost(db, id, "tiktok").options)).toEqual({
+      privacy: "SELF_ONLY",
+      consent: true,
+    });
+  } finally {
+    db.$client.close();
+  }
+});
+
+test("legacy stored TikTok templates load and apply text without any settings or consent", () => {
+  const { db, id, drafts } = fixture();
+  try {
+    drafts.caption(id, "tiktok", {
+      caption: "Before",
+      options: { privacy: "SELF_ONLY", consent: true },
+    });
+    savePostTemplate(db, {
+      name: "Legacy",
+      caption: "Shared",
+      title: "Fallback",
+      drafts: {
+        tiktok: {
+          caption: "Custom",
+          preferences,
+          consent: true,
+          discloseCommercial: true,
+          brandOrganic: true,
+          brandContent: true,
+        },
+      },
+    });
+    const stored = getPostTemplate(db, "Legacy");
+    savePostTemplate(db, {
+      ...stored,
+      drafts: stored.drafts!,
+      name: "Legacy saved",
+    });
+    drafts.applyTemplate(id, "Legacy saved");
+    expect(getPost(db, id, "tiktok")).toMatchObject({
+      caption: "Custom",
+      options: "{}",
+      tiktokPreferences: null,
+    });
   } finally {
     db.$client.close();
   }

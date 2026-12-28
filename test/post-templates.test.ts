@@ -101,6 +101,21 @@ test("post templates copy saved captions, hashtags and options only to editable 
       409,
     );
     const saved = getPostTemplate(db, template.name);
+    expect(saved.drafts?.tiktok).toEqual({ caption: null });
+    const templateHtml = await (
+      await app.request(`/templates?name=${template.name}`, { headers })
+    ).text();
+    for (const field of [
+      "privacy",
+      "comments",
+      "duet",
+      "stitch",
+      "consent",
+      "discloseCommercial",
+      "brandOrganic",
+      "brandContent",
+    ])
+      expect(templateHtml).not.toContain(`name="tiktok.${field}"`);
     for (const copy of ["Ranked copy", "Ranked copy 2"]) {
       const result = await form(library, {
         action: "duplicate",
@@ -171,10 +186,8 @@ test("post templates copy saved captions, hashtags and options only to editable 
     expect(html).toMatch(
       /name="sharedCaption"[^>]*>\n\nLast round<\/textarea>/,
     );
-    expect(tiktokPanel).toMatch(/name="consent"[^>]*checked=""/);
-    expect(tiktokPanel).toContain(
-      '<option value="PUBLIC_TO_EVERYONE" selected="">',
-    );
+    expect(tiktokPanel).not.toMatch(/name="consent"[^>]*checked=""/);
+    expect(tiktokPanel).toContain('<option value="" selected="">');
     expect(getClip(db, target)).toMatchObject({
       sharedCaption: template.caption,
       sharedHashtags: "#mytag",
@@ -206,10 +219,7 @@ test("post templates copy saved captions, hashtags and options only to editable 
       titleOverride: false,
       tiktokPreferences: null,
     });
-    expect(JSON.parse(tiktok.options)).toEqual({
-      ...preferences,
-      consent: true,
-    });
+    expect(JSON.parse(tiktok.options)).toEqual({});
     const stale = await form(`/ui/clips/${target}/posts/tiktok`, {
       action: "caption",
       captionSource: "shared",
@@ -260,12 +270,7 @@ test("post templates copy saved captions, hashtags and options only to editable 
       captionOverride: true,
       tiktokPreferences: null,
     });
-    expect(JSON.parse(getPost(db, another, "tiktok").options)).toEqual({
-      ...preferences,
-      privacy: "SELF_ONLY",
-      duet: true,
-      consent: false,
-    });
+    expect(JSON.parse(getPost(db, another, "tiktok").options)).toEqual({});
     expect(getPost(db, another, "instagram")).toMatchObject({
       caption: "",
       captionOverride: true,
@@ -274,7 +279,7 @@ test("post templates copy saved captions, hashtags and options only to editable 
     expect((await apply(target, "Ranked revised")).status).toBe(303);
     expect(getPost(db, target, "youtube")).toEqual(published);
     expect(getPost(db, target, "instagram")).toEqual(pinned);
-    const appliedTikTok = getPost(db, target, "tiktok");
+    let appliedTikTok = getPost(db, target, "tiktok");
     const unable = await json("/api/action", {
       action: "publish",
       ids: [target],
@@ -287,11 +292,8 @@ test("post templates copy saved captions, hashtags and options only to editable 
     const review = await form(`/ui/clips/${target}/posts/tiktok`, {
       action: "publish_preview",
     });
-    expect(review.status).toBe(200);
-    const confirmation = await review.text();
-    expect(confirmation).toContain("Publish to TikTok?");
-    expect(confirmation).toContain("Music Usage Confirmation");
-    expect(confirmation).toContain('name="reviewDraft"');
+    expect(review.status).toBe(409);
+    expect(await review.text()).toContain("TikTok is not configured.");
     expect(getPost(db, target, "tiktok")).toEqual(appliedTikTok);
     expect(
       (await form(library, { action: "delete", original: "Ranked revised" }))
@@ -317,6 +319,8 @@ test("post templates copy saved captions, hashtags and options only to editable 
       }),
     ).toThrow("draft or export changed");
     expect(getPost(db, target, "tiktok")).toEqual(appliedTikTok);
+    scheduler.caption(target, "tiktok", { options: { privacy: "SELF_ONLY" } });
+    appliedTikTok = getPost(db, target, "tiktok");
     scheduler.schedule([target], ["tiktok"], undefined, {
       draftVersion: appliedTikTok.updatedAt,
       renderVersion: 1,
@@ -327,9 +331,7 @@ test("post templates copy saved captions, hashtags and options only to editable 
       renderId: targetRender.id,
     });
     expect(JSON.parse(queued.options)).toEqual({
-      ...preferences,
       privacy: "SELF_ONLY",
-      duet: true,
       consent: true,
     });
   } finally {

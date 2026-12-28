@@ -6,6 +6,7 @@ import {
   type postViews,
 } from "../domain/posts";
 import {
+  tiktokCreatorIssue,
   sharedCaptionLimit,
   sharedTitleLimit,
   youtubeVisibility,
@@ -45,15 +46,17 @@ export type ClipProps = {
   submittedSharedHashtags?: string | undefined;
   draftError?: string | undefined;
   draftNotice?: string | undefined;
+  postNotice?: string | undefined;
   timeZone: string;
   creator?: CreatorInfo | undefined;
-  message?: string | undefined;
+  creatorIssue?: string | undefined;
   error?: string | undefined;
   platform?: Platform | undefined;
   confirmation?:
     | {
         post: PostView;
         accountName?: string | undefined;
+        creator?: CreatorInfo | undefined;
         when?: string | undefined;
       }
     | undefined;
@@ -949,7 +952,7 @@ function PostDraft({
   const privacy =
     platform === "youtube"
       ? youtubeVisibility.options
-      : (creator?.privacy ?? ["SELF_ONLY"]);
+      : (creator?.privacy ?? []);
   const picked = options.privacy ?? "";
   const titleId = `${platform}-title`;
   const captionId = `${platform}-caption`;
@@ -1077,13 +1080,24 @@ function PostDraft({
                   Choose visibility
                 </option>
                 {picked && !privacy.includes(picked) && (
-                  <option value={picked} selected>
+                  <option value={picked} selected disabled>
                     {privacyNames[picked] ?? words(picked)} ·{" "}
                     {creator ? "Unavailable" : "Not verified"}
                   </option>
                 )}
                 {privacy.map((value) => (
-                  <option key={value} value={value} selected={picked === value}>
+                  <option
+                    key={value}
+                    value={value}
+                    selected={picked === value}
+                    disabled={value === "SELF_ONLY" && options.brandContent}
+                    data-creator-privacy=""
+                    title={
+                      value === "SELF_ONLY" && options.brandContent
+                        ? "Branded content visibility cannot be set to private."
+                        : undefined
+                    }
+                  >
                     {privacyNames[value] ?? words(value)}
                   </option>
                 ))}
@@ -1110,20 +1124,54 @@ function PostDraft({
               disabled={creator?.stitchDisabled}
             />
           </div>
+          <div class="stack" data-commercial-content="">
+            <Toggle
+              name="discloseCommercial"
+              label="Disclose commercial content"
+              checked={options.discloseCommercial}
+            />
+            <div class="stack" data-commercial-choices="">
+              <Toggle
+                name="brandOrganic"
+                label="Your brand"
+                checked={options.brandOrganic}
+              />
+              <Toggle
+                name="brandContent"
+                label="Branded content"
+                checked={options.brandContent}
+                disabled={picked === "SELF_ONLY"}
+              />
+              <p
+                class="muted"
+                data-private-brand-reason=""
+                hidden={picked !== "SELF_ONLY" && !options.brandContent}
+              >
+                Branded content visibility cannot be set to private.
+              </p>
+              <p data-disclosure-label="">
+                {options.discloseCommercial &&
+                  (options.brandContent
+                    ? "Your video will be labeled as 'Paid partnership'"
+                    : options.brandOrganic
+                      ? "Your video will be labeled as 'Promotional content'"
+                      : "You need to indicate if your content promotes yourself, a third party, or both.")}
+              </p>
+            </div>
+          </div>
           <div class="music-confirmation">
             <Toggle
               name="consent"
               label="I confirm music usage for this clip."
               checked={options.consent}
             />
-            <p class="muted">
-              For Calendar auto-fill. <TikTokMusicLink />.
-            </p>
+            <p class="muted">For Calendar auto-fill.</p>
+            <TikTokDeclaration branded={options.brandContent} />
           </div>
           <input
             type="hidden"
             name="consentProof"
-            value={tiktokConsentProof(post.caption || post.title)}
+            value={tiktokConsentProof(post.caption || post.title, options)}
           />
         </>
       )}
@@ -1147,6 +1195,8 @@ function PostPanel({
   legacy,
   timeZone,
   creator,
+  creatorIssue,
+  notice,
   issue,
 }: {
   post: PostView;
@@ -1154,6 +1204,8 @@ function PostPanel({
   legacy: boolean;
   timeZone: string;
   creator: CreatorInfo | undefined;
+  creatorIssue?: string | undefined;
+  notice?: string | undefined;
   issue?: string | undefined;
 }) {
   const action = `${uiClipPath(clip.id)}/posts/${post.platform}`;
@@ -1164,15 +1216,9 @@ function PostPanel({
   const manual = ["manual", "needs_check"].includes(post.status);
   const hasApprovedExport = clip.approved && clip.hasExport;
   const tiktok = post.platform === "tiktok";
-  const tiktokIssue =
-    tiktok &&
-    (!post.options.privacy
-      ? "Choose TikTok visibility."
-      : creator && !creator.privacy.includes(post.options.privacy)
-        ? "This TikTok account doesn’t offer the saved visibility."
-        : creator && clip.duration > creator.maxDuration
-          ? "This clip is too long for this TikTok account."
-          : undefined);
+  const tiktokIssue = tiktok
+    ? tiktokCreatorIssue(creator, post.options, clip.duration, creatorIssue)
+    : undefined;
   const canDispatch = hasApprovedExport && !tiktokIssue;
   return (
     <section
@@ -1217,11 +1263,17 @@ function PostPanel({
           </>
         )}
       </p>
+      {tiktok && creator && <p>{creatorPostingTo(creator)}</p>}
+      {tiktok &&
+        ["queued", "uploading", "processing"].includes(post.status) && (
+          <p>{tiktokProcessingNotice}</p>
+        )}
       {issue && (
         <p class="clip-issue form-error" role="alert">
           {issue}
         </p>
       )}
+      <Notice message={notice} />
       {post.error && <p class="form-error">{post.error}</p>}
       {post.note && <p>{post.note}</p>}
       <div class="post-content">
@@ -1263,7 +1315,12 @@ function PostPanel({
         <div class="stack post-actions">
           {editable && (
             <>
-              {!hasApprovedExport || tiktokIssue ? (
+              {tiktok && (
+                <p class="muted" role="status" data-tiktok-unsaved="" hidden>
+                  Save the draft before scheduling or publishing.
+                </p>
+              )}
+              {!hasApprovedExport || (tiktokIssue && tiktokIssue !== issue) ? (
                 <p class="muted">
                   {!hasApprovedExport
                     ? "Approve the export to schedule or publish."
@@ -1723,22 +1780,43 @@ function ClipMedia({
   );
 }
 
-function TikTokMusicLink() {
+const tiktokProcessingNotice =
+  "After publishing, it may take a few minutes for the video to be processed and appear on the profile.";
+function creatorPostingTo(creator: CreatorInfo) {
+  return `Posting to ${creator.nickname}${creator.username ? ` (@${creator.username})` : ""}`;
+}
+function TikTokDeclaration({ branded }: { branded?: boolean }) {
   return (
-    <a
-      href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en"
-      target="_blank"
-      rel="noopener noreferrer"
-    >
-      TikTok Music Usage Confirmation
-    </a>
+    <p>
+      By posting, you agree to TikTok's{" "}
+      {branded && (
+        <>
+          <a
+            href="https://www.tiktok.com/legal/page/global/bc-policy/en"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Branded Content Policy
+          </a>{" "}
+          and{" "}
+        </>
+      )}
+      <a
+        href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        Music Usage Confirmation
+      </a>
+      .
+    </p>
   );
 }
-
 function PublishConfirmation({
   clip,
   post,
   accountName,
+  creator,
   when,
 }: NonNullable<ClipProps["confirmation"]> & { clip: ClipSummary }) {
   const platform = platformNames[post.platform];
@@ -1759,6 +1837,36 @@ function PublishConfirmation({
       </header>
       <div class="dialog-content stack">
         {post.platform === "youtube" && post.title && <p>{post.title}</p>}
+        {post.platform === "tiktok" && (
+          <>
+            <video
+              controls
+              preload="metadata"
+              src={`${clipPath(clip.id)}/media/export?version=${clip.version}`}
+            />
+            <p>{creator && creatorPostingTo(creator)}</p>
+            <p>
+              Allowed interactions:{" "}
+              {[
+                !creator?.commentsDisabled &&
+                  post.options.comments &&
+                  "Comments",
+                !creator?.duetDisabled && post.options.duet && "Duet",
+                !creator?.stitchDisabled && post.options.stitch && "Stitch",
+              ]
+                .filter(Boolean)
+                .join(", ") || "None"}
+            </p>
+            {post.options.discloseCommercial && (
+              <p>
+                {post.options.brandContent
+                  ? "Paid partnership"
+                  : "Promotional content"}
+              </p>
+            )}
+            <p>{tiktokProcessingNotice}</p>
+          </>
+        )}
         <p class="confirmation-caption">{caption || "No caption"}</p>
         <p class="queue-mono muted">
           {platform}
@@ -1766,13 +1874,12 @@ function PublishConfirmation({
           {privacy && ` · ${privacyNames[privacy] ?? privacy}`}
         </p>
         {when && <p>{when.replace("T", " ")}</p>}
-        {post.platform === "tiktok" && (
-          <p>
-            By confirming, you agree to the <TikTokMusicLink /> for this post.
-          </p>
-        )}
         <form
-          class="toolbar dialog-actions"
+          class={
+            post.platform === "tiktok"
+              ? "stack dialog-actions"
+              : "toolbar dialog-actions"
+          }
           method="post"
           action={`${uiClipPath(clip.id)}/posts/${post.platform}`}
         >
@@ -1791,6 +1898,9 @@ function PublishConfirmation({
           >
             Cancel
           </a>
+          {post.platform === "tiktok" && (
+            <TikTokDeclaration branded={post.options.brandContent} />
+          )}
           <Action value={when ? "schedule" : "publish"} variant="primary">
             {when ? "Confirm schedule" : "Publish"}
           </Action>
@@ -1813,9 +1923,10 @@ export function ClipPage({
   submittedSharedHashtags,
   draftError,
   draftNotice,
+  postNotice,
   timeZone,
   creator,
-  message,
+  creatorIssue,
   error,
   platform,
   confirmation,
@@ -1954,9 +2065,11 @@ export function ClipPage({
               legacy={sharedHashtags === null}
               timeZone={timeZone}
               creator={creator}
+              creatorIssue={creatorIssue}
+              notice={post.platform === "tiktok" ? postNotice : undefined}
               issue={
                 (platform === post.platform ? error : undefined) ??
-                (post.platform === "tiktok" ? message : undefined)
+                (post.platform === "tiktok" ? creatorIssue : undefined)
               }
             />
           ))}

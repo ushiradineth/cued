@@ -150,6 +150,13 @@ export function postAction(
               duet: checked(form, "duet"),
               stitch: checked(form, "stitch"),
               consent: checked(form, "consent"),
+              discloseCommercial: checked(form, "discloseCommercial"),
+              brandOrganic:
+                checked(form, "discloseCommercial") &&
+                checked(form, "brandOrganic"),
+              brandContent:
+                checked(form, "discloseCommercial") &&
+                checked(form, "brandContent"),
             }
           : { shareToFeed: checked(form, "shareToFeed") };
     return {

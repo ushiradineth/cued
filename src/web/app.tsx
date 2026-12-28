@@ -56,6 +56,7 @@ import {
 } from "../domain/posts";
 import {
   hashtagsText,
+  tiktokCreatorIssue,
   sharedCaptionText,
   sharedTitleText,
   templateName,
@@ -461,23 +462,37 @@ export function createApp(
         ? { encoder: render.encoder, size: render.size }
         : undefined,
     };
-    const account = vault.get("tiktok");
-    const target = data.posts.find((p) => p.platform === "tiktok");
+    const target = data.posts.find((post) => post.platform === "tiktok");
     if (
-      !account ||
-      !config.credentials.tiktok ||
-      !["draft", "cancelled"].includes(target?.status ?? "")
+      !target ||
+      !["draft", "cancelled", "queued", "uploading", "processing"].includes(
+        target.status,
+      )
     )
       return data;
+    if (!config.credentials.tiktok)
+      return {
+        ...data,
+        creatorIssue:
+          "TikTok is not configured. Configure TikTok before posting.",
+      };
+    const account = vault.get("tiktok");
+    if (!account)
+      return {
+        ...data,
+        creatorIssue:
+          "Connect TikTok in System before scheduling or publishing.",
+      };
     try {
       return {
         ...data,
         creator: await creatorInfo((await vault.live("tiktok")).accessToken),
       };
-    } catch (error) {
+    } catch {
       return {
         ...data,
-        message: `TikTok: ${safeMessage(error, [account.accessToken, account.refreshToken ?? ""])}`,
+        creatorIssue:
+          "TikTok creator information is unavailable. Try again later.",
       };
     }
   };
@@ -528,6 +543,11 @@ export function createApp(
         draftNotice={
           c.req.query("templateApplied") === "1"
             ? "Template applied."
+            : undefined
+        }
+        postNotice={
+          c.req.query("musicConfirmationRequired") === "1"
+            ? "Draft saved. Confirm music usage again before scheduling or publishing."
             : undefined
         }
       />,
@@ -658,8 +678,30 @@ export function createApp(
     const form = await parseForm(c);
     try {
       const operation = form.get("action");
+      let checkedData: ClipProps | undefined;
+      if (
+        platform === "tiktok" &&
+        ["publish_preview", "schedule_preview", "publish", "schedule"].includes(
+          operation ?? "",
+        )
+      ) {
+        const data = (checkedData = await viewClip(id));
+        const post = data.posts.find((p) => p.platform === "tiktok");
+        if (!post || !["draft", "cancelled"].includes(post.status))
+          throw new Problem(
+            "An approved export and a ready draft are required.",
+            409,
+          );
+        const issue = tiktokCreatorIssue(
+          data.creator,
+          post.options,
+          data.clip.duration,
+          data.creatorIssue,
+        );
+        if (issue) throw new Problem(issue, 409);
+      }
       if (operation === "publish_preview" || operation === "schedule_preview") {
-        const data = await viewClip(id);
+        const data = checkedData ?? (await viewClip(id));
         const post = data.posts.find((post) => post.platform === platform);
         if (
           !post ||
@@ -685,6 +727,7 @@ export function createApp(
             confirmation={{
               post,
               accountName,
+              creator: data.creator,
               when:
                 operation === "schedule_preview"
                   ? z.string().min(1).parse(form.get("when"))
@@ -694,6 +737,16 @@ export function createApp(
         );
       }
       action(postAction(form, id, platform));
+      if (
+        platform === "tiktok" &&
+        operation === "caption" &&
+        form.has("consent") &&
+        !JSON.parse(getPost(db, id, platform).options).consent
+      )
+        return c.redirect(
+          `/clips/${id}?musicConfirmationRequired=1#tiktok`,
+          303,
+        );
     } catch (issue) {
       const failure = formIssue(issue);
       if (failure.status === 404) throw issue;
@@ -963,6 +1016,14 @@ export function createApp(
         ? getPost(db, clip.id, platformId.parse(platform)).renderId
         : null;
       const render = pinned ? readyRender(db, pinned) : currentRender(db, clip);
+      if (
+        c.req.query("version") !== undefined &&
+        Number(c.req.query("version")) !== render?.version
+      )
+        throw new Problem(
+          "The export changed. Review it before confirming.",
+          409,
+        );
       if (render?.status === "ready" && render.purgedAt === null) {
         const filename = `${clip.id}-v${render.version}.mp4`;
         return serveFile(

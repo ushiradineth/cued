@@ -130,11 +130,7 @@ test("shared captions and templates update editable followers, not overrides or 
     expect(youtube().title).toBe("My existing title");
     expect(instagram()).toEqual(pinned);
     expect(tiktok().caption).toBe("Final round #clutch");
-    expect(JSON.parse(tiktok().options)).toMatchObject({
-      privacy: "SELF_ONLY",
-      comments: true,
-      consent: false,
-    });
+    expect(JSON.parse(tiktok().options)).toEqual({});
     expect(
       (
         await post(platform("tiktok"), {

@@ -7,6 +7,9 @@ export type Options = {
   stitch?: boolean;
   shareToFeed?: boolean;
   consent?: boolean;
+  discloseCommercial?: boolean;
+  brandOrganic?: boolean;
+  brandContent?: boolean;
 };
 type AccountIdentity = {
   id: string;

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Platform } from "../platforms/types";
+import type { Options, Platform } from "../platforms/types";
 
 export const optionsSchema = z.object({
   privacy: z.string().max(30).optional(),
@@ -9,6 +9,9 @@ export const optionsSchema = z.object({
   stitch: z.boolean().optional(),
   shareToFeed: z.boolean().optional(),
   consent: z.boolean().optional(),
+  discloseCommercial: z.boolean().optional(),
+  brandOrganic: z.boolean().optional(),
+  brandContent: z.boolean().optional(),
 });
 export const youtubeVisibility = z.enum(["public", "unlisted", "private"]);
 export const tiktokVisibility = z.enum([
@@ -33,7 +36,14 @@ const instagramOptions = z.strictObject({ shareToFeed: z.boolean() });
 export const draftOptionsSchema = {
   youtube: youtubeOptions.partial(),
   instagram: instagramOptions.partial(),
-  tiktok: tiktokPreferences.extend({ consent: z.boolean() }).partial(),
+  tiktok: tiktokPreferences
+    .extend({
+      consent: z.boolean(),
+      discloseCommercial: z.boolean(),
+      brandOrganic: z.boolean(),
+      brandContent: z.boolean(),
+    })
+    .partial(),
 };
 
 export const sharedCaptionLimit = 2200;
@@ -107,9 +117,46 @@ export const templateDrafts = z.strictObject({
     .strictObject({
       title: title.optional(),
       caption: sharedOrOverride,
-      preferences: tiktokPreferences,
+      preferences: tiktokPreferences.optional(),
+      discloseCommercial: z.boolean().optional(),
+      brandOrganic: z.boolean().optional(),
+      brandContent: z.boolean().optional(),
       consent: z.boolean().optional(),
     })
     .optional(),
 });
 export type TemplateDrafts = z.infer<typeof templateDrafts>;
+
+export function tiktokDisclosureIssue(options: Options): string | undefined {
+  if (
+    options.discloseCommercial &&
+    !options.brandOrganic &&
+    !options.brandContent
+  )
+    return "You need to indicate if your content promotes yourself, a third party, or both.";
+  if (options.brandContent && options.privacy === "SELF_ONLY")
+    return "Branded content visibility cannot be set to private.";
+  if (
+    !options.discloseCommercial &&
+    (options.brandOrganic || options.brandContent)
+  )
+    return "Turn on Disclose commercial content to select a brand.";
+}
+export function tiktokCreatorIssue(
+  creator: { privacy: string[]; maxDuration: number } | undefined,
+  options: Options,
+  duration: number,
+  unavailableMessage = "TikTok creator information is unavailable. Try again later.",
+): string | undefined {
+  if (!creator) return unavailableMessage;
+  if (!options.privacy) return "Choose TikTok visibility.";
+  if (!creator.privacy.includes(options.privacy))
+    return "This TikTok account doesn’t offer the saved visibility.";
+  if (
+    !Number.isFinite(duration) ||
+    duration <= 0 ||
+    duration > creator.maxDuration
+  )
+    return "This clip is too long for this TikTok account.";
+  return tiktokDisclosureIssue(options);
+}
