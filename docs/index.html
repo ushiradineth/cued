@@ -5,62 +5,75 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="cued turns pre-cut gameplay into vertical clips for review and scheduled publishing on a server you control."
+      content="Cued is a self-hosted tool with source code public on GitHub for turning gameplay clips into vertical videos and scheduling them to your social accounts."
     />
-    <title>cued</title>
-    <link rel="stylesheet" href="site.css" />
+    <title>Cued — self-hosted gameplay video publishing</title>
+    <link rel="stylesheet" href="./site.css" />
   </head>
   <body>
     <main>
-      <h1>cued</h1>
-      <p>
-        Turn pre-cut gameplay into vertical video. Review each export, write
-        platform-specific captions, and choose when to send it.
-      </p>
       <nav aria-label="Project information">
-        <a href="terms.html">Terms of Service</a>
-        <a href="privacy.html">Privacy Policy</a>
-        <a href="https://github.com/ushiradineth/cued#run-locally"
-          >Setup guide</a
-        >
+        <a href="terms">Terms</a>
+        <a href="privacy">Privacy</a>
+        <!-- cued:sign-in -->
       </nav>
+      <h1>Cued</h1>
+      <p class="lead">
+        Cued is a self-hosted tool for gameplay creators, with source code
+        public on GitHub. Turn your own clips into vertical videos, review
+        them, and schedule posts to your own YouTube, TikTok, and Instagram
+        accounts.
+      </p>
+      <p>
+        Each Cued instance has one operator login and connects one account per
+        platform. You run the server and control the clips, connected accounts,
+        and posting schedule.
+      </p>
 
-      <h2>How it works</h2>
+      <h2>From clip to post</h2>
       <ol>
-        <li>Upload an MP4, MOV, or MKV to your private cued instance.</li>
+        <li>Upload a gameplay clip in MP4, MOV, or MKV format.</li>
         <li>
-          Choose a vertical crop or a full-frame fit with a blurred background.
-          The worker preserves the clip’s timing and audio.
+          Choose a full-frame fit, a vertical crop, or a saved layout. Cued’s
+          FFmpeg worker renders a vertical MP4.
         </li>
+        <li>Watch the export, adjust it if needed, and approve it.</li>
         <li>
-          Approve the export, select a connected account, then publish now or
-          add it to your calendar.
+          Add platform-specific text and settings, then publish or schedule the
+          post. Cued tracks delivery status. If automatic posting is unavailable,
+          download the export and post it yourself.
         </li>
       </ol>
+      <p>Cued does not add a watermark to videos.</p>
+
+      <h2>TikTok controls</h2>
       <p>
-        cued starts sending a scheduled post at the selected time. The
-        destination platform decides when it becomes visible.
+        Before scheduling or publishing, check the TikTok account shown for the
+        post and choose an available visibility. You can choose whether to
+        allow comments, Duet, and Stitch when the account supports those
+        settings. Mark commercial content when required. Preview the post and
+        explicitly confirm each TikTok post, including its music usage.
+      </p>
+      <p>
+        TikTok availability depends on your developer app and account. Read the
+        <a href="https://github.com/ushiradineth/cued#connect-publishing-accounts"
+          >publishing setup requirements</a
+        >.
       </p>
 
-      <h2>Connected platforms</h2>
+      <h2>What you need</h2>
       <p>
-        cued supports YouTube Shorts, TikTok, and Instagram Reels. Automatic
-        posting depends on the developer app’s permissions and the connected
-        account. If it’s unavailable, you can download the export and post it
-        yourself.
-      </p>
-
-      <h2>Self-hosted</h2>
-      <p>
-        The application, clips, and account settings live on the operator’s
-        server. A separate worker renders the video. This public documentation
-        site cannot open your dashboard, see your clips, or connect to your
-        social accounts.
+        Run the Cued server on a machine you control. Rendering needs Bun,
+        FFmpeg, and ffprobe. Direct publishing also needs credentials for an
+        eligible developer app and one account on each platform you connect.
+        TikTok and Instagram need a public HTTPS media address for automatic
+        posting. You can run the server and worker on one machine or separately.
       </p>
       <p>
-        <a href="https://github.com/ushiradineth/cued"
-          >Source and installation instructions</a
-        >
+        Start with the
+        <a href="https://github.com/ushiradineth/cued#run-locally">setup guide</a>
+        or browse the
+        <a href="https://github.com/ushiradineth/cued">source code on GitHub</a>.
       </p>
     </main>
   </body>

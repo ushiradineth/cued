@@ -1,16 +1,31 @@
 :root {
   color-scheme: light dark;
-  font:
-    1rem/1.6 system-ui,
-    sans-serif;
+  font: 1rem/1.65 system-ui, sans-serif;
   color: CanvasText;
   background: Canvas;
 }
 
 body {
-  max-width: 44rem;
+  max-width: 46rem;
   margin: 0 auto;
-  padding: clamp(1.5rem, 5vw, 4rem) 1rem;
+  padding: clamp(1.25rem, 5vw, 4rem) 1rem;
+}
+
+main {
+  min-width: 0;
+}
+
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+  border-block-end: 1px solid color-mix(in srgb, CanvasText 20%, transparent);
+  padding-block-end: 0.8rem;
+}
+
+a {
+  color: LinkText;
+  text-underline-offset: 0.16em;
 }
 
 h1,
@@ -19,8 +34,9 @@ h2 {
 }
 
 h1 {
-  margin: 1.5rem 0 0.25rem;
-  font-size: clamp(2rem, 5vw, 3rem);
+  margin: 1.75rem 0 0.4rem;
+  font-size: clamp(2rem, 7vw, 3rem);
+  letter-spacing: -0.035em;
 }
 
 h2 {
@@ -28,16 +44,18 @@ h2 {
   font-size: 1.2rem;
 }
 
-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem 1rem;
-  border-block-end: 1px solid GrayText;
-  padding-block-end: 0.75rem;
+p,
+li {
+  max-width: 68ch;
 }
 
 li + li {
-  margin-block-start: 0.45rem;
+  margin-block-start: 0.5rem;
+}
+
+.lead {
+  font-size: 1.15rem;
+  line-height: 1.55;
 }
 
 .date {
