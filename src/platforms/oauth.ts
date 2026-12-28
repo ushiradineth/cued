@@ -323,34 +323,34 @@ export async function refresh(
     form({ ...common, client_key: client.clientId }),
     "TikTok token refresh",
   );
-  if ([408, 429].includes(response.status) || response.status >= 500)
+  try {
     requireOk(response, "TikTok token refresh");
+  } catch (error) {
+    if (
+      error instanceof PlatformError &&
+      response.status >= 400 &&
+      response.status < 500 &&
+      ![408, 429].includes(response.status)
+    )
+      throw new PlatformError(
+        error.message,
+        error.disposition,
+        error.delayMs,
+        "tiktok_reconnect",
+      );
+    throw error;
+  }
   const result = await read(
     response,
     tiktokRefreshResponse,
     "TikTok token refresh",
-  ).catch((error: unknown) => {
-    requireOk(response, "TikTok token refresh");
-    throw error;
-  });
-  const refusal = "error" in result ? result : undefined;
-  if (
-    refusal &&
-    (refusal.error === "invalid_grant" ||
-      (typeof refusal.error !== "string" &&
-        refusal.error.code === "invalid_grant"))
-  )
-    throw new PlatformError(
-      "TikTok refresh was refused.",
-      "failed",
-      undefined,
-      "tiktok_reconnect",
-    );
-  requireOk(response, "TikTok token refresh");
+  );
   if ("error" in result)
     throw new PlatformError(
       "TikTok token refresh: unexpected response.",
       "retry",
+      undefined,
+      response.status === 200 ? "tiktok_reconnect" : undefined,
     );
   if (result.open_id && result.open_id !== account.id)
     throw new PlatformError("TikTok refresh returned a different account.");

@@ -9,7 +9,11 @@ import { accounts, oauthStates } from "../src/db/schema";
 import { AccountVault } from "../src/jobs/accounts";
 import { MediaStore } from "../src/media/store";
 import { exchange, refresh } from "../src/platforms/oauth";
-import type { InstagramAccount, Platform } from "../src/platforms/types";
+import {
+  PlatformError,
+  type InstagramAccount,
+  type Platform,
+} from "../src/platforms/types";
 import { createApp } from "../src/web/app";
 
 const tiktokClient = {
@@ -146,6 +150,137 @@ test("TikTok refresh keeps the stored account name", async () => {
     request,
   );
   expect(account.name).toBe("Stored Name");
+});
+
+test("TikTok refresh preserves publisher failures while identifying refused logins", async () => {
+  const cases = [
+    {
+      name: "invalid_grant at 200",
+      status: 200,
+      body: { error: "invalid_grant" },
+      reconnect: true,
+    },
+    {
+      name: "error object at 200",
+      status: 200,
+      body: { error: { code: "invalid_grant" } },
+      reconnect: true,
+    },
+    {
+      name: "invalid_grant at 400",
+      status: 400,
+      body: { error: "invalid_grant" },
+      reconnect: true,
+    },
+    {
+      name: "invalid_request at 400",
+      status: 400,
+      body: { error: "invalid_request" },
+      reconnect: true,
+    },
+    { name: "401", status: 401, body: "unreadable", reconnect: true },
+    {
+      name: "408",
+      status: 408,
+      body: { error: "invalid_grant" },
+      reconnect: false,
+    },
+    {
+      name: "429 with Retry-After",
+      status: 429,
+      body: { error: "invalid_grant" },
+      reconnect: false,
+      retryAfter: "17",
+    },
+    {
+      name: "503",
+      status: 503,
+      body: { error: "invalid_grant" },
+      reconnect: false,
+    },
+    {
+      name: "network error",
+      status: undefined,
+      body: undefined,
+      reconnect: false,
+    },
+    {
+      name: "malformed JSON at 200",
+      status: 200,
+      body: "invalid JSON",
+      reconnect: false,
+    },
+    {
+      name: "malformed error at 200",
+      status: 200,
+      body: { error: { code: 42 } },
+      reconnect: false,
+    },
+    {
+      name: "malformed token at 200",
+      status: 200,
+      body: { access_token: "fixture-access-token" },
+      reconnect: false,
+    },
+  ];
+  for (const fixture of cases) {
+    const response =
+      fixture.status === undefined
+        ? undefined
+        : new Response(
+            typeof fixture.body === "string"
+              ? fixture.body
+              : JSON.stringify(fixture.body),
+            {
+              status: fixture.status,
+              headers: fixture.retryAfter
+                ? { "Retry-After": fixture.retryAfter }
+                : {},
+            },
+          );
+    const request: typeof fetch = Object.assign(
+      async () => {
+        if (!response) throw new Error("fixture-provider-secret");
+        return response;
+      },
+      { preconnect: () => {} },
+    );
+    const error = await refresh(
+      tiktokClient,
+      {
+        id: "fixture-open-id",
+        accessToken: "fixture-access-token",
+        refreshToken: "fixture-refresh-token",
+        expiresAt: 0,
+        scopes: ["video.publish"],
+      },
+      request,
+    ).catch((error: unknown) => error);
+    expect(error, fixture.name).toBeInstanceOf(PlatformError);
+    if (!(error instanceof PlatformError))
+      throw new Error("Expected refresh failure");
+    const failed =
+      fixture.status !== undefined &&
+      fixture.status >= 400 &&
+      fixture.status < 500 &&
+      ![408, 429].includes(fixture.status);
+    expect(error.disposition, fixture.name).toBe(failed ? "failed" : "retry");
+    expect(error.delayMs, fixture.name).toBe(
+      fixture.retryAfter ? 17_000 : undefined,
+    );
+    expect(error.reason, fixture.name).toBe(
+      fixture.reconnect ? "tiktok_reconnect" : undefined,
+    );
+    expect(error.message, fixture.name).toBe(
+      fixture.status === undefined
+        ? "TikTok token refresh: no response received."
+        : fixture.status === 200
+          ? "TikTok token refresh: unexpected response."
+          : `TikTok token refresh: HTTP ${fixture.status}.`,
+    );
+    if (response && fixture.status !== 200)
+      expect(response.bodyUsed, fixture.name).toBe(false);
+  }
 });
 
 const env = {
