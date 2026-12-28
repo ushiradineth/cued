@@ -34,7 +34,7 @@ const tiktokUser = z.object({
     .object({
       user: z.object({
         open_id: id,
-        display_name: z.string().nullable().optional(),
+        display_name: z.string().optional().catch(undefined),
       }),
     })
     .optional(),

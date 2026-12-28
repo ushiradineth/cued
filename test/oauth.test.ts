@@ -91,7 +91,10 @@ test("TikTok exchange connects without a name when the name is empty or absent",
     { open_id: "fixture-open-id", display_name: null },
     { open_id: "fixture-open-id" },
   ]) {
-    const { request } = tiktokReplies({ data: { user }, error: { code: "ok" } });
+    const { request } = tiktokReplies({
+      data: { user },
+      error: { code: "ok" },
+    });
     const account = await exchange(
       tiktokClient,
       "https://clips.example/callback",
@@ -104,18 +107,20 @@ test("TikTok exchange connects without a name when the name is empty or absent",
 });
 
 test("TikTok exchange rejects a profile for a different account without exposing tokens", async () => {
-  const { request } = tiktokReplies({
-    data: { user: { open_id: "different-open-id", display_name: "" } },
-    error: { code: "ok" },
-  });
-  await expect(
-    exchange(
-      tiktokClient,
-      "https://clips.example/callback",
-      "fixture-code",
-      request,
-    ),
-  ).rejects.toThrow("TikTok account lookup returned a different account.");
+  for (const display_name of ["", 42]) {
+    const { request } = tiktokReplies({
+      data: { user: { open_id: "different-open-id", display_name } },
+      error: { code: "ok" },
+    });
+    await expect(
+      exchange(
+        tiktokClient,
+        "https://clips.example/callback",
+        "fixture-code",
+        request,
+      ),
+    ).rejects.toThrow("TikTok account lookup returned a different account.");
+  }
 });
 
 test("TikTok refresh keeps the stored account name", async () => {
