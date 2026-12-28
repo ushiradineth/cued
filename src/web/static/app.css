@@ -192,6 +192,10 @@ main:focus {
   margin-inline-start: auto;
   font-size: 0.75rem;
 }
+.public-links {
+  display: flex;
+  gap: 1rem;
+}
 .queue-system,
 .worker-indicator {
   display: inline-flex;
@@ -1298,6 +1302,9 @@ dialog::backdrop {
   .app-status {
     grid-column: 2;
     grid-row: 1;
+  }
+  .public-links {
+    gap: 0.75rem;
   }
   .app-nav {
     grid-column: 1 / -1;

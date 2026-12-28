@@ -106,7 +106,10 @@ export function AppShell({
                 </nav>
               )}
               {signedOut ? (
-                <nav class="app-status" aria-label="Project information">
+                <nav
+                  class="app-status public-links"
+                  aria-label="Project information"
+                >
                   <a href="/terms">Terms</a>
                   <a href="/privacy">Privacy</a>
                 </nav>
